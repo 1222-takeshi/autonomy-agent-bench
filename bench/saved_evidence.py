@@ -46,8 +46,16 @@ class _ArgumentParser(argparse.ArgumentParser):
 
 def read_saved_evidence(
     run_dir: str | Path, *, include_record_evidence: bool = False,
+    expected_run_sha256: str | None = None, expected_verify_sha256: str | None = None,
 ) -> dict[str, str]:
-    """Return verified identity, optional record evidence, or a fixed hold reason."""
+    """Verify saved records against an optional pair of lowercase SHA-256 hashes."""
+    expected_digests = (expected_run_sha256, expected_verify_sha256)
+    if expected_digests != (None, None) and any(
+        not isinstance(value, str) or not re.fullmatch(catalog.HEX64, value)
+        for value in expected_digests
+    ):
+        return _held("invalid_arguments")
+
     directory = Path(run_dir)
     try:
         manifest, run_raw = _read_object(directory / "run.json")
@@ -61,6 +69,11 @@ def read_saved_evidence(
         return _held("unsupported_run_schema")
     if report._completeness_note(manifest) is not None:
         return _held("incomplete_run")
+    run_sha256 = None
+    if expected_run_sha256 is not None:
+        run_sha256 = hashlib.sha256(run_raw).hexdigest()
+        if run_sha256 != expected_run_sha256:
+            return _held("expected_run_digest_mismatch")
 
     try:
         grading, verify_raw = _read_object(directory / "verify.json")
@@ -82,6 +95,8 @@ def read_saved_evidence(
 
     # JSON の解析に使ったバイトをそのまま照合する。
     verify_sha256 = hashlib.sha256(verify_raw).hexdigest()
+    if expected_verify_sha256 is not None and verify_sha256 != expected_verify_sha256:
+        return _held("expected_verify_digest_mismatch")
     if verify_sha256 != digest:
         return _held("digest_mismatch")
     grading_status = grading.get("status")
@@ -102,8 +117,10 @@ def read_saved_evidence(
             return _held("invalid_run_identity")
         result[field] = value
     if include_record_evidence:
+        if run_sha256 is None:
+            run_sha256 = hashlib.sha256(run_raw).hexdigest()
         result.update(
-            run_sha256=hashlib.sha256(run_raw).hexdigest(),
+            run_sha256=run_sha256,
             verify_sha256=verify_sha256,
             run_status=run_status,
             grading_status=grading_status,
@@ -118,10 +135,19 @@ def main(argv: list[str] | None = None) -> int:
         "--include-record-evidence", action="store_true",
         help="include SHA-256 hashes and statuses for verified records",
     )
+    parser.add_argument("--expected-run-sha256", help="expected run.json SHA-256, supplied with --expected-verify-sha256")
+    parser.add_argument(
+        "--expected-verify-sha256", help="expected verify.json SHA-256, supplied with --expected-run-sha256",
+    )
     args = parser.parse_args(argv)
-    result = read_saved_evidence(args.run_dir, include_record_evidence=args.include_record_evidence)
+    result = read_saved_evidence(
+        args.run_dir, include_record_evidence=args.include_record_evidence,
+        expected_run_sha256=args.expected_run_sha256, expected_verify_sha256=args.expected_verify_sha256,
+    )
     print(json.dumps(result))
-    return 0 if result["status"] == "verified" else 1
+    if result["status"] == "verified":
+        return 0
+    return 2 if result.get("reason") == "invalid_arguments" else 1
 
 
 if __name__ == "__main__":
