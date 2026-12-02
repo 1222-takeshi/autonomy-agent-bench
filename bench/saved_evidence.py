@@ -142,6 +142,18 @@ def read_saved_evidence(
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             return _held("invalid_run_identity")
         result[field] = value
+
+    # 旧形式では採点入力の両項目が無い。片方でもあれば両方を照合する。
+    if "tests_sha256" in grading or "image" in grading:
+        tests_sha256 = grading.get("tests_sha256")
+        image = grading.get("image")
+        if not isinstance(tests_sha256, str) or not isinstance(image, str):
+            return _held("invalid_verify_identity")
+        if tests_sha256 != result["grader_tests_sha256"]:
+            return _held("grader_tests_mismatch")
+        if image != result["image"]:
+            return _held("grader_image_mismatch")
+
     if include_record_evidence:
         if run_sha256 is None:
             run_sha256 = hashlib.sha256(run_raw).hexdigest()
