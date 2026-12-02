@@ -19,11 +19,26 @@ _IDENTITY_PATTERNS = {
 }
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    record: dict[str, object] = {}
+    for key, value in pairs:
+        if key in record:
+            raise ValueError("duplicate JSON member")
+        record[key] = value
+    return record
+
+
+def _reject_constant(_constant: str) -> NoReturn:
+    raise ValueError("non-finite JSON constant")
+
+
 def _read_object(path: Path) -> tuple[dict[str, object], bytes]:
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError
     raw = path.read_bytes()
-    record = json.loads(raw.decode("utf-8"))
+    record = json.loads(
+        raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant,
+    )
     if not isinstance(record, dict):
         raise ValueError
     return record, raw
