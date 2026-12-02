@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
@@ -64,6 +65,56 @@ def _held(reason: str) -> dict[str, str]:
     return {"status": "held", "reason": reason}
 
 
+def _required_case_pairs(cases: Sequence[Sequence[str]]) -> list[tuple[str, str]] | None:
+    if not isinstance(cases, Sequence) or not cases:
+        return None
+    pairs = []
+    for case in cases:
+        if not isinstance(case, Sequence) or isinstance(case, str) or len(case) != 2:
+            return None
+        suite, name = case
+        if not all(isinstance(value, str) and value.strip() for value in (suite, name)):
+            return None
+        pairs.append((suite, name))
+    return pairs if len(set(pairs)) == len(pairs) else None
+
+
+def _required_case_reason(grading: dict[str, object], pairs: list[tuple[str, str]]) -> str | None:
+    if "tests" not in grading:
+        return "missing_test_results"
+    tests = grading["tests"]
+    if not isinstance(tests, list):
+        return "invalid_test_results"
+
+    matches: dict[tuple[str, str], list[str]] = {pair: [] for pair in pairs}
+    for test in tests:
+        if not isinstance(test, dict):
+            return "invalid_test_results"
+        suite, name, status = test.get("suite"), test.get("name"), test.get("status")
+        if (not isinstance(suite, str) or not suite.strip()
+                or not isinstance(name, str) or not name.strip()
+                or not isinstance(status, str) or status not in ("pass", "skip", "fail")):
+            return "invalid_test_results"
+        matching = matches.get((suite, name))
+        if matching is not None:
+            matching.append(status)
+
+    if grading.get("phase") != "test":
+        return "unsuccessful_test_phase"
+    for matching in matches.values():
+        if not matching:
+            return "required_case_missing"
+        if len(matching) > 1:
+            return "required_case_duplicate"
+        if matching[0] == "skip":
+            return "required_case_skipped"
+        if matching[0] == "fail":
+            return "required_case_failed"
+    if grading.get("status") != "pass":
+        return "unsuccessful_test_phase"
+    return None
+
+
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         print(json.dumps(_held("invalid_arguments")))
@@ -73,14 +124,21 @@ class _ArgumentParser(argparse.ArgumentParser):
 def read_saved_evidence(
     run_dir: str | Path, *, include_record_evidence: bool = False,
     expected_run_sha256: str | None = None, expected_verify_sha256: str | None = None,
+    required_cases: Sequence[Sequence[str]] | None = None,
 ) -> dict[str, str]:
-    """Verify saved records against an optional pair of lowercase SHA-256 hashes."""
+    """Verify saved records, requiring both expected hashes when checking case pairs."""
     expected_digests = (expected_run_sha256, expected_verify_sha256)
-    if expected_digests != (None, None) and any(
+    if (required_cases is not None or expected_digests != (None, None)) and any(
         not isinstance(value, str) or not re.fullmatch(catalog.HEX64, value)
         for value in expected_digests
     ):
         return _held("invalid_arguments")
+
+    pairs = None
+    if required_cases is not None:
+        pairs = _required_case_pairs(required_cases)
+        if pairs is None:
+            return _held("invalid_arguments")
 
     directory = Path(run_dir)
     try:
@@ -154,6 +212,11 @@ def read_saved_evidence(
         if image != result["image"]:
             return _held("grader_image_mismatch")
 
+    if pairs is not None:
+        reason = _required_case_reason(grading, pairs)
+        if reason is not None:
+            return _held(reason)
+
     if include_record_evidence:
         if run_sha256 is None:
             run_sha256 = hashlib.sha256(run_raw).hexdigest()
@@ -177,10 +240,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-verify-sha256", help="expected verify.json SHA-256, supplied with --expected-run-sha256",
     )
+    parser.add_argument(
+        "--require-case", action="append", nargs=2, metavar=("SUITE", "NAME"),
+        help="require one saved pass for an exact full suite and case name (repeatable; requires both expected hashes)",
+    )
     args = parser.parse_args(argv)
     result = read_saved_evidence(
         args.run_dir, include_record_evidence=args.include_record_evidence,
         expected_run_sha256=args.expected_run_sha256, expected_verify_sha256=args.expected_verify_sha256,
+        required_cases=args.require_case,
     )
     print(json.dumps(result))
     if result["status"] == "verified":
