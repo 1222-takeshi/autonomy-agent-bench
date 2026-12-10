@@ -140,6 +140,14 @@ class SocketCase(unittest.TestCase):
         return sock, far
 
 
+class ResponseConstantTests(unittest.TestCase):
+    def test_error_responses_are_exact_http_messages(self):
+        self.assertEqual(egress.BAD_GATEWAY,
+                         b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        self.assertEqual(egress.BAD_REQUEST,
+                         b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+
 class HeadParsingFailureTests(SocketCase):
     def test_read_head_recv_error_is_connection_closed(self):
         class Broken:
@@ -417,12 +425,27 @@ class MainInProcessTests(unittest.TestCase):
 
     def run_until(self, argv, signum):
         handlers = {}
-        timer = threading.Timer(0.4, lambda: handlers[signum](signum, None))
+
+        def deliver():
+            # Fall back to any registered handler so a missing one fails the assertion below, not hangs main().
+            handler = handlers.get(signum) or next(iter(handlers.values()))
+            handler(signum, None)
+
+        timer = threading.Timer(0.4, deliver)
         timer.start()
         self.addCleanup(timer.cancel)
-        with Captured() as captured, mock.patch.object(egress.signal, "signal",
-                                                       side_effect=lambda n, h: handlers.setdefault(n, h)):
+        real_start = egress.start
+        self.servers = []
+
+        def recording_start(*args, **kwargs):
+            self.servers.extend(real_start(*args, **kwargs))
+            return self.servers
+
+        with Captured() as captured, \
+                mock.patch.object(egress, "start", side_effect=recording_start), \
+                mock.patch.object(egress.signal, "signal", side_effect=lambda n, h: handlers.setdefault(n, h)):
             code = egress.main(argv)
+        self.assertIn(signum, handlers)
         return code, captured
 
     def test_sigterm_and_sigint_stop_serving_with_exit_0_and_close_listeners(self):
@@ -434,7 +457,8 @@ class MainInProcessTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(captured.out.getvalue(), "ready %d\n" % port)
                 self.assertEqual(captured.err.getvalue(), "")
-                with self.assertRaises(OSError):  # listener was shut down and closed
+                self.assertEqual([server.socket.fileno() for server in self.servers], [-1])  # listener closed
+                with self.assertRaises(OSError):
                     socket.create_connection(("127.0.0.1", port), timeout=2).close()
 
     def test_duplicate_tcp_listen_port_exits_2(self):
