@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import NoReturn
@@ -32,12 +33,22 @@ def _reject_constant(_constant: str) -> NoReturn:
     raise ValueError("non-finite JSON constant")
 
 
+def _finite_float(number: str) -> float:
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
 def _read_object(path: Path) -> tuple[dict[str, object], bytes]:
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError
     raw = path.read_bytes()
     record = json.loads(
-        raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant,
+        raw.decode("utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
+        parse_float=_finite_float,
     )
     if not isinstance(record, dict):
         raise ValueError
