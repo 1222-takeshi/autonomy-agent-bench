@@ -115,17 +115,37 @@ def _required_case_reason(grading: dict[str, object], pairs: list[tuple[str, str
     return _test_counts_reason(grading, tests)
 
 
+def _is_valid_counts(counts: object) -> bool:
+    return (
+        isinstance(counts, dict)
+        and counts.keys() == {"total", "pass", "fail", "skip"}
+        and all(type(value) is int and value >= 0 for value in counts.values())
+    )
+
+
 def _test_counts_reason(grading: dict[str, object], tests: list[dict[str, object]]) -> str | None:
     """Compare explicit counts with every validated row; legacy records without counts pass."""
     if "counts" not in grading:
         return None
     counts = grading["counts"]
-    if (not isinstance(counts, dict) or counts.keys() != {"total", "pass", "fail", "skip"}
-            or any(type(value) is not int or value < 0 for value in counts.values())):
+    if not _is_valid_counts(counts):
         return "invalid_test_counts"
     statuses = [test["status"] for test in tests]
     recounted = {"total": len(statuses), **{status: statuses.count(status) for status in ("pass", "fail", "skip")}}
     return None if counts == recounted else "test_counts_mismatch"
+
+
+def _manifest_counts_reason(summary: dict[str, object], grading: dict[str, object]) -> str | None:
+    """Compare explicit run.json verify.counts with verify.json counts; legacy runs without counts pass."""
+    if "counts" not in summary:
+        return None
+    manifest_counts = summary["counts"]
+    if not _is_valid_counts(manifest_counts):
+        return "invalid_manifest_counts"
+    verify_counts = grading.get("counts")
+    if not _is_valid_counts(verify_counts) or manifest_counts != verify_counts:
+        return "manifest_counts_mismatch"
+    return None
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -232,6 +252,10 @@ def read_saved_evidence(
         reason = _required_case_reason(grading, pairs)
         if reason is not None:
             return _held(reason)
+
+    manifest_counts_reason = _manifest_counts_reason(summary, grading)
+    if manifest_counts_reason is not None:
+        return _held(manifest_counts_reason)
 
     if include_record_evidence:
         if run_sha256 is None:
