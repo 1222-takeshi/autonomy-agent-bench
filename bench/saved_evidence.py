@@ -112,7 +112,20 @@ def _required_case_reason(grading: dict[str, object], pairs: list[tuple[str, str
             return "required_case_failed"
     if grading.get("status") != "pass":
         return "unsuccessful_test_phase"
-    return None
+    return _test_counts_reason(grading, tests)
+
+
+def _test_counts_reason(grading: dict[str, object], tests: list[dict[str, object]]) -> str | None:
+    """Compare explicit counts with every validated row; legacy records without counts pass."""
+    if "counts" not in grading:
+        return None
+    counts = grading["counts"]
+    if (not isinstance(counts, dict) or counts.keys() != {"total", "pass", "fail", "skip"}
+            or any(type(value) is not int or value < 0 for value in counts.values())):
+        return "invalid_test_counts"
+    statuses = [test["status"] for test in tests]
+    recounted = {"total": len(statuses), **{status: statuses.count(status) for status in ("pass", "fail", "skip")}}
+    return None if counts == recounted else "test_counts_mismatch"
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -126,7 +139,10 @@ def read_saved_evidence(
     expected_run_sha256: str | None = None, expected_verify_sha256: str | None = None,
     required_cases: Sequence[Sequence[str]] | None = None,
 ) -> dict[str, str]:
-    """Verify saved records, requiring both expected hashes when checking case pairs."""
+    """Verify saved records, requiring both expected hashes when checking case pairs.
+
+    Case-pair checking also recounts explicit ``counts`` from every saved row.
+    """
     expected_digests = (expected_run_sha256, expected_verify_sha256)
     if (required_cases is not None or expected_digests != (None, None)) and any(
         not isinstance(value, str) or not re.fullmatch(catalog.HEX64, value)
