@@ -188,8 +188,8 @@ class RelayFailureTests(SocketCase):
     def test_deregister_swallows_selector_errors(self):
         selector = mock.Mock()
         selector.unregister.side_effect = KeyError("gone")
-        self.assertIsNone(egress._deregister(selector, "reg"))
-        selector.unregister.assert_called_once_with("reg")
+        self.assertIsNone(egress._deregister(selector, mock.Mock(fileobj="conn")))
+        selector.unregister.assert_called_once_with("conn")
 
 
 class RelayIdleTimeoutTests(SocketCase):
@@ -400,6 +400,53 @@ class HandleTcpFailureTests(SocketCase):
             captured = self.run_handler(client, lambda address, timeout: upstream)
         self.assertEqual((client.fileno(), upstream.fileno()), (-1, -1))
         self.assertTrue(captured.err.getvalue().endswith(" -> upstream.invalid:4443\n"))
+
+
+class MainInProcessTests(unittest.TestCase):
+    """main() without a child process, so the serve/shutdown lines are measured by coverage.
+
+    ``signal.signal`` is replaced by a recorder; a timer then delivers the recorded
+    handler exactly as the OS would on SIGTERM / SIGINT.
+    """
+
+    @staticmethod
+    def free_port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def run_until(self, argv, signum):
+        handlers = {}
+        timer = threading.Timer(0.4, lambda: handlers[signum](signum, None))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with Captured() as captured, mock.patch.object(egress.signal, "signal",
+                                                       side_effect=lambda n, h: handlers.setdefault(n, h)):
+            code = egress.main(argv)
+        return code, captured
+
+    def test_sigterm_and_sigint_stop_serving_with_exit_0_and_close_listeners(self):
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=signum.name):
+                port = self.free_port()
+                code, captured = self.run_until(
+                    ["--bind", "127.0.0.1", "--tcp", "%d=127.0.0.1:9" % port], signum)
+                self.assertEqual(code, 0)
+                self.assertEqual(captured.out.getvalue(), "ready %d\n" % port)
+                self.assertEqual(captured.err.getvalue(), "")
+                with self.assertRaises(OSError):  # listener was shut down and closed
+                    socket.create_connection(("127.0.0.1", port), timeout=2).close()
+
+    def test_duplicate_tcp_listen_port_exits_2(self):
+        port = self.free_port()
+        with Captured() as captured:
+            code = egress.main(["--tcp", "%d=127.0.0.1:9" % port, "--tcp", "%d=127.0.0.1:10" % port])
+        self.assertEqual((code, captured.out.getvalue()), (2, ""))
+        self.assertEqual(captured.err.getvalue(), "duplicate listen port: %d\n" % port)
+
+    def test_ready_line_lists_sorted_ports(self):
+        servers = [mock.Mock(server_address=("127.0.0.1", port)) for port in (9000, 80, 8080)]
+        self.assertEqual(egress._ready_line(servers), "ready 80 8080 9000")
 
 
 class GatewayProcessTests(unittest.TestCase):
