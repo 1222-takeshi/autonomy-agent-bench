@@ -220,8 +220,8 @@ class CollectTestsTests(TempDirCase):
         self.assertEqual(verify.collect_tests(self.tmp), [dict(suite="S", name="a", status="pass")])
 
     def test_duplicate_suite_name_pairs_are_reported_once_first_wins(self):
-        self.write("a.xml", suite_xml(("S", "a", ""), ("S", "a", "failure")))
-        self.write("b.xml", suite_xml(("S", "a", "failure")))
+        # one file only: os.walk order across files is filesystem dependent, order within a file is not
+        self.write("a.xml", suite_xml(("S", "a", ""), ("S", "a", "failure"), ("S", "a", "failure")))
         self.assertEqual(verify.collect_tests(self.tmp), [dict(suite="S", name="a", status="pass")])
 
     def test_missing_attributes_become_empty_strings(self):
