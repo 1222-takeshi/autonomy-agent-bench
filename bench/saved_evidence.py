@@ -44,11 +44,13 @@ class _ArgumentParser(argparse.ArgumentParser):
         self.exit(2)
 
 
-def read_saved_evidence(run_dir: str | Path) -> dict[str, str]:
-    """Return verified identity fields or a fixed reason to hold the record."""
+def read_saved_evidence(
+    run_dir: str | Path, *, include_record_evidence: bool = False,
+) -> dict[str, str]:
+    """Return verified identity, optional record evidence, or a fixed hold reason."""
     directory = Path(run_dir)
     try:
-        manifest, _ = _read_object(directory / "run.json")
+        manifest, run_raw = _read_object(directory / "run.json")
     except FileNotFoundError:
         return _held("incomplete_run")
     except OSError:
@@ -61,7 +63,7 @@ def read_saved_evidence(run_dir: str | Path) -> dict[str, str]:
         return _held("incomplete_run")
 
     try:
-        grading, raw = _read_object(directory / "verify.json")
+        grading, verify_raw = _read_object(directory / "verify.json")
     except FileNotFoundError:
         return _held("missing_verify")
     except OSError:
@@ -79,15 +81,18 @@ def read_saved_evidence(run_dir: str | Path) -> dict[str, str]:
         return _held("invalid_verify_summary")
 
     # JSON の解析に使ったバイトをそのまま照合する。
-    if hashlib.sha256(raw).hexdigest() != digest:
+    verify_sha256 = hashlib.sha256(verify_raw).hexdigest()
+    if verify_sha256 != digest:
         return _held("digest_mismatch")
-    if grading.get("status") not in run.STATUSES:
+    grading_status = grading.get("status")
+    if not isinstance(grading_status, str) or grading_status not in run.STATUSES:
         return _held("invalid_verify_status")
-    if grading["status"] != summary["status"]:
+    if grading_status != summary["status"]:
         return _held("status_mismatch")
     if manifest.get("graded") is not True:
         return _held("run_not_graded")
-    if manifest.get("status") != grading["status"]:
+    run_status = manifest.get("status")
+    if not isinstance(run_status, str) or run_status != grading_status:
         return _held("run_status_mismatch")
 
     result = {"status": "verified"}
@@ -96,14 +101,25 @@ def read_saved_evidence(run_dir: str | Path) -> dict[str, str]:
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             return _held("invalid_run_identity")
         result[field] = value
+    if include_record_evidence:
+        result.update(
+            run_sha256=hashlib.sha256(run_raw).hexdigest(),
+            verify_sha256=verify_sha256,
+            run_status=run_status,
+            grading_status=grading_status,
+        )
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument(
+        "--include-record-evidence", action="store_true",
+        help="include SHA-256 hashes and statuses for verified records",
+    )
     args = parser.parse_args(argv)
-    result = read_saved_evidence(args.run_dir)
+    result = read_saved_evidence(args.run_dir, include_record_evidence=args.include_record_evidence)
     print(json.dumps(result))
     return 0 if result["status"] == "verified" else 1
 
