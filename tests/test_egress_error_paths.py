@@ -444,6 +444,24 @@ class MainInProcessTests(unittest.TestCase):
         self.assertEqual((code, captured.out.getvalue()), (2, ""))
         self.assertEqual(captured.err.getvalue(), "duplicate listen port: %d\n" % port)
 
+    def test_duplicate_http_listen_port_exits_2(self):
+        with Captured() as captured:
+            code = egress.main(["--http", "7001=127.0.0.1:9", "--http", "7001=127.0.0.1:10", "--key-file", "unused"])
+        self.assertEqual((code, captured.out.getvalue()), (2, ""))
+        self.assertEqual(captured.err.getvalue(), "duplicate listen port: 7001\n")
+
+    def test_tcp_only_route_does_not_need_a_key_file(self):
+        port = self.free_port()
+        code, captured = self.run_until(["--bind", "127.0.0.1", "--tcp", "%d=127.0.0.1:9" % port], signal.SIGTERM)
+        self.assertEqual((code, captured.out.getvalue(), captured.err.getvalue()), (0, "ready %d\n" % port, ""))
+
+    def test_tcp_only_route_with_unreadable_key_file_still_fails(self):
+        port = self.free_port()
+        with Captured() as captured:
+            code = egress.main(["--tcp", "%d=127.0.0.1:9" % port, "--key-file", "/nonexistent-dir/key"])
+        self.assertEqual((code, captured.out.getvalue()), (2, ""))
+        self.assertEqual(captured.err.getvalue(), "key file missing or empty\n")
+
     def test_ready_line_lists_sorted_ports(self):
         servers = [mock.Mock(server_address=("127.0.0.1", port)) for port in (9000, 80, 8080)]
         self.assertEqual(egress._ready_line(servers), "ready 80 8080 9000")
