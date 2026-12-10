@@ -234,7 +234,7 @@ def relay(a, b, idle_timeout):
 
 def _deregister(selector, reg):
     try:
-        selector.unregister(reg)
+        selector.unregister(reg.fileobj)
     except Exception:  # noqa: BLE001 - a deregister must never escape relay
         pass
 
@@ -462,7 +462,7 @@ def main(argv=None):
             raise UsageError("at least one --http, --https or --tcp route is required")
         if (http_routes or https_routes) and not args.key_file:
             raise UsageError("--key-file is required when an --http or --https route exists")
-        key = read_key(args.key_file)
+        key = read_key(args.key_file) if args.key_file else None
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
