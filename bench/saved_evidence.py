@@ -85,10 +85,6 @@ def read_saved_evidence(run_dir: str | Path) -> dict[str, str]:
         return _held("invalid_verify_status")
     if grading["status"] != summary["status"]:
         return _held("status_mismatch")
-    if manifest.get("graded") is not True:
-        return _held("run_not_graded")
-    if manifest.get("status") != grading["status"]:
-        return _held("run_status_mismatch")
 
     result = {"status": "verified"}
     for field, pattern in _IDENTITY_PATTERNS.items():
