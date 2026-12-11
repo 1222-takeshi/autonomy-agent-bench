@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import socket
+import stat
 import tarfile
 import tempfile
 import unittest
@@ -54,6 +55,18 @@ class ErrorPathCase(unittest.TestCase):
         if os.access(probe, flag):
             self.skipTest("file permissions are not enforced for this user")
 
+    def forbid_reading_fifos(self):
+        """Make ``_read_bytes`` fail fast where a regression would block forever opening a FIFO."""
+        real = ws._read_bytes
+
+        def guarded(path):
+            if stat.S_ISFIFO(os.lstat(str(path)).st_mode):
+                raise AssertionError("opened a FIFO: %s" % path)
+            return real(path)
+        patcher = mock.patch.object(ws, "_read_bytes", guarded)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def lstat_fails_for(self, name):
         """Patch ``os.lstat`` so only paths ending in ``name`` fail, like a file that vanished."""
         real = os.lstat
@@ -82,24 +95,36 @@ class SpecialEntryTests(ErrorPathCase):
         self.assertEqual(snap, {"src/ok.txt": _sha(b"ok"), "src/sock": "special"})
         self.assertEqual(ws.check_editable(NO_CHANGES, snap, ["src"]), ["src/sock"])
 
-    def test_special_entries_are_never_opened_for_hashing(self):
+    def test_fifo_and_dangling_symlink_are_never_opened_for_hashing(self):
         root = self.tmp()
         os.mkfifo(root / "pipe")
-        self.make_socket(root / "sock")
         os.symlink("nowhere", root / "dangling")
         with mock.patch.object(ws, "sha256_file") as sha256_file:
             snap = ws.snapshot(root)
-        self.assertEqual(snap, {"pipe": "special", "sock": "special", "dangling": "symlink"})
+        self.assertEqual(snap, {"pipe": "special", "dangling": "symlink"})
         sha256_file.assert_not_called()
 
-    def test_added_non_regular_entries_are_listed_without_reading_them(self):
+    def test_socket_is_never_opened_for_hashing(self):
+        root = self.tmp()
+        self.make_socket(root / "sock")
+        with mock.patch.object(ws, "sha256_file") as sha256_file:
+            self.assertEqual(ws.snapshot(root), {"sock": "special"})
+        sha256_file.assert_not_called()
+
+    def test_added_fifo_and_dangling_symlink_are_listed_without_reading_them(self):
+        self.forbid_reading_fifos()
         root, base = self.tmp(), self.tmp()
         os.mkfifo(root / "pipe")
-        self.make_socket(root / "sock")
         os.symlink("nowhere", root / "dangling")
-        changes = {"added": ["dangling", "pipe", "sock"], "modified": [], "deleted": []}
+        changes = {"added": ["dangling", "pipe"], "modified": [], "deleted": []}
         self.assertEqual(ws.make_patch(base, root, changes),
-                         "Non-regular file dangling\nNon-regular file pipe\nNon-regular file sock\n")
+                         "Non-regular file dangling\nNon-regular file pipe\n")
+
+    def test_added_socket_is_listed_without_reading_it(self):
+        root, base = self.tmp(), self.tmp()
+        self.make_socket(root / "sock")
+        self.assertEqual(ws.make_patch(base, root, {"added": ["sock"], "modified": [], "deleted": []}),
+                         "Non-regular file sock\n")
 
 
 class VanishedOrUnreadableEntryTests(ErrorPathCase):
@@ -116,10 +141,12 @@ class VanishedOrUnreadableEntryTests(ErrorPathCase):
         root = self.tmp()
         _write(root, "locked", b"l")
         _write(root, "kept", b"k")
-        with mock.patch.object(ws, "sha256_file", side_effect=PermissionError(13, "denied")) as sha256_file:
-            snap = ws.snapshot(root)
-        self.assertEqual(sha256_file.call_count, 2)
-        self.assertEqual(snap, {"locked": "special", "kept": "special"})
+        for error in (PermissionError(13, "denied"), FileNotFoundError(2, "vanished"), IsADirectoryError(21, "dir")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(ws, "sha256_file", side_effect=error) as sha256_file:
+                    snap = ws.snapshot(root)
+                self.assertEqual(sha256_file.call_count, 2)
+                self.assertEqual(snap, {"locked": "special", "kept": "special"})
         self.assertEqual(ws.snapshot(root), {"locked": _sha(b"l"), "kept": _sha(b"k")})
 
     def test_file_with_permissions_removed_is_special_and_the_rest_is_hashed(self):
@@ -171,7 +198,20 @@ class OversizeTests(ErrorPathCase):
         self.assertEqual(ws.make_patch(base, work, {"added": ["big.bin"], "modified": [], "deleted": []}),
                          "Large file big.bin not diffed\n")
 
+    def test_modified_or_deleted_file_over_the_limit_on_either_side_is_not_diffed(self):
+        base, work = self.tmp(), self.tmp()
+        _sparse(base / "d_gone", ws.PATCH_MAX_BYTES + 1)
+        _sparse(base / "m_base_big", ws.PATCH_MAX_BYTES + 1)
+        _write(work, "m_base_big", b"small")
+        _write(base, "m_work_big", b"small")
+        _sparse(work / "m_work_big", ws.PATCH_MAX_BYTES + 1)
+        changes = {"added": [], "modified": ["m_base_big", "m_work_big"], "deleted": ["d_gone"]}
+        self.assertEqual(ws.make_patch(base, work, changes),
+                         "Large file d_gone not diffed\nLarge file m_base_big not diffed\n"
+                         "Large file m_work_big not diffed\n")
+
     def test_limit_is_exclusive_and_later_paths_are_still_diffed_in_order(self):
+        self.forbid_reading_fifos()
         base, work = self.tmp(), self.tmp()
         _write(work, "a_big", b"123456789")
         _write(work, "b_edge", b"12345678")

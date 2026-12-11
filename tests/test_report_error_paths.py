@@ -72,7 +72,7 @@ class AgentNameTests(unittest.TestCase):
 
 class CompletenessNoteTests(unittest.TestCase):
     def test_a_complete_record_has_no_note(self):
-        for status in report.STATUSES:
+        for status in ("pass", "task_fail", "invalid_submission", "infra_error"):
             with self.subTest(status=status):
                 self.assertIsNone(report._completeness_note(record(status=status)))
 
@@ -153,7 +153,9 @@ class LoadRunsInputTests(ReportErrorCase):
     def test_a_manifest_with_a_bad_agent_name_keeps_its_record_but_not_its_status(self):
         for index, agent in enumerate((None, "alpha", {}, {"name": ""}, {"name": 3})):
             self.put("r%d" % index, doc=record(agent=agent))
-        for run in report.load_runs(self.runs):
+        runs = report.load_runs(self.runs)
+        self.assertEqual([run["run_id"] for run in runs], ["r0", "r1", "r2", "r3", "r4"])
+        for run in runs:
             with self.subTest(run=run["run_id"]):
                 self.assertEqual((run["note"], run["agent"], run["status"], run["complete"]),
                                  (BAD_AGENT, "?", None, False))
@@ -194,6 +196,12 @@ class ModuleEntryTests(ReportErrorCase):
         self.assertEqual(result.stderr, "runs dir does not exist: " + str(absent) + "\n")
         self.assertEqual(self.run_guard("--runs-dir", str(absent)),
                          (2, "", "runs dir does not exist: " + str(absent) + "\n"))
+
+    def test_module_guard_exits_2_when_the_runs_dir_is_a_file(self):
+        plain = self.tmp / "plain-file"
+        plain.write_text("x", encoding="utf-8")
+        self.assertEqual(self.run_guard("--runs-dir", str(plain)),
+                         (2, "", "runs dir does not exist: " + str(plain) + "\n"))
 
     def test_module_guard_exits_0_and_prints_no_runs_for_an_empty_runs_dir(self):
         result = self.run_module("--runs-dir", str(self.runs))

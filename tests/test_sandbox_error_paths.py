@@ -157,6 +157,12 @@ class EgressPollFailureTests(SandboxErrorCase):
         self.outcomes[LOGS] = ["starting\n"] * 14 + [OSError("docker gone")]
         self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=3 + 15)
 
+    def test_the_ready_line_may_follow_other_log_lines(self):
+        self.outcomes[LOGS] = ["pulling image\nlistening\n" + READY]
+        self.assertEqual(self.run_it([RESULT]), 0)
+        self.assertEqual(self.log_polls(), 1)
+        self.assertEqual(len(self.popens), 1)
+
     def test_a_ready_line_on_the_last_attempt_still_counts(self):
         self.outcomes[LOGS] = [OSError("docker gone")] * 14 + [READY]
         self.assertEqual(self.run_it([RESULT]), 0)
@@ -177,6 +183,13 @@ class SpawnFailureTests(SandboxErrorCase):
                     self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls)
                     self.assertEqual(self.log_polls(), 0)
 
+    def test_an_unexpected_exception_still_tears_down_and_exits_3(self):
+        for failure in (ValueError("boom"), RuntimeError("boom"), KeyError("boom")):
+            with self.subTest(failure=repr(failure)):
+                self.reset()
+                self.outcomes[("docker", "run")] = [failure]
+                self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=2)
+
     def test_an_agent_that_cannot_be_spawned_ends_in_exit_3_with_the_usage_written(self):
         for failure in SPAWN_FAILURES[:2]:
             with self.subTest(failure=repr(failure)):
@@ -188,7 +201,6 @@ class SpawnFailureTests(SandboxErrorCase):
                 self.assertEqual(self.out.getvalue(), "")
                 self.assertEqual(self.events[-3:], TEARDOWN)
                 self.assertEqual(json.loads(self.usage.read_text()), NO_USAGE)
-
 
     def test_a_stream_that_breaks_midway_discards_the_partial_transcript(self):
         code = self.run_it([TOOL_USE, RESULT], code=0, stream_error=OSError("pipe closed"))
@@ -217,6 +229,35 @@ class EarlySignalTests(SandboxErrorCase):
                 self.assertEqual(self.events[0][:3], ["docker", "network", "create"])
                 self.assertEqual(self.events[-3:], TEARDOWN)
                 self.assertEqual(json.loads(self.usage.read_text())["source"], "transcript")
+
+
+class HandlerRestoreTests(SandboxErrorCase):
+    SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+    def installed_during_the_run(self):
+        seen = {}
+
+        def hook():
+            seen.update({signum: signal.getsignal(signum) for signum in self.SIGNALS})
+        self.hook = hook
+        return seen
+
+    def test_handlers_are_restored_after_a_clean_run(self):
+        before = {signum: signal.getsignal(signum) for signum in self.SIGNALS}
+        seen = self.installed_during_the_run()
+        self.assertEqual(self.run_it([RESULT], code=0), 0)
+        for signum in self.SIGNALS:
+            self.assertIsNot(seen[signum], before[signum], signum.name)
+            self.assertIs(signal.getsignal(signum), before[signum], signum.name)
+
+    def test_handlers_are_restored_after_a_failed_setup(self):
+        before = {signum: signal.getsignal(signum) for signum in self.SIGNALS}
+        seen = self.installed_during_the_run()
+        self.outcomes[("docker", "network", "create")] = [OSError("docker gone")]
+        self.assertEqual(self.run_it([RESULT]), 3)
+        for signum in self.SIGNALS:
+            self.assertIsNot(seen[signum], before[signum], signum.name)
+            self.assertIs(signal.getsignal(signum), before[signum], signum.name)
 
 
 class TranscriptSkipTests(unittest.TestCase):
