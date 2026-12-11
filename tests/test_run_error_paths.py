@@ -207,10 +207,11 @@ class AgentProcessPathTests(RunnerCase):
         proc = FakeProc(waits, returncode)
         killpg = mock.Mock(side_effect=kills)
         with mock.patch.object(run.subprocess, "Popen", return_value=proc) as popen, \
-                mock.patch.object(run.os, "killpg", killpg):
+                mock.patch.object(run.os, "killpg", killpg), \
+                mock.patch.object(run.time, "monotonic", side_effect=[10.0, 12.5]):
             result = run.run_agent(["agent"], str(self.tmp), {"K": "v"}, self.tmp / "o.txt", self.tmp / "e.txt",
                                    self.WALL, self.GRACE)
-        self.assertIsInstance(result.pop("duration_seconds"), float)
+        self.assertEqual(result.pop("duration_seconds"), 2.5)
         return result, proc, killpg, popen
 
     def test_agent_is_started_in_its_own_session_with_redirected_output(self):
