@@ -1,9 +1,10 @@
 """Pins the input-rejection, process-kill and verify failure paths of bench.run.
 
 Every input is a synthetic value built in a temporary directory. No model,
-container or network is used, and no signal reaches a real process: the kill
-paths run against a fake process object with ``os.killpg`` replaced. Assertions
-compare exact exit codes, stderr text, return values and recorded arguments.
+container or network is used, and no signal reaches a real process: every test
+runs with ``os.killpg`` replaced and the kill paths use a fake process object.
+Assertions compare exact exit codes, stderr text, return values and recorded
+arguments.
 """
 import contextlib
 import copy
@@ -51,6 +52,10 @@ def make_bundle(path):
 
 class RunnerCase(unittest.TestCase):
     def setUp(self):
+        # no test may signal a real process group, whichever path it takes through run_agent
+        guard = mock.patch.object(run.os, "killpg")
+        self.killpg_guard = guard.start()
+        self.addCleanup(guard.stop)
         tmp = tempfile.TemporaryDirectory(prefix="run-error-paths-")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -161,9 +166,10 @@ class InputFileRejectionTests(RunnerCase):
                 self.assert_usage_failure(self.invoke(), "agent file must be a JSON object")
 
     def test_unreadable_agent_file_is_a_usage_error(self):
-        bad_utf8 = self.tmp / "utf8.json"
+        bad_utf8, bad_json = self.tmp / "utf8.json", self.tmp / "bad.json"
         bad_utf8.write_bytes(b"\xff\xfe\x00")
-        for path in (self.tmp / "absent.json", bad_utf8):
+        bad_json.write_text("{not json")
+        for path in (self.tmp / "absent.json", bad_utf8, bad_json):
             with self.subTest(path=path.name):
                 message = "could not read agent file: " + str(path)
                 self.assert_usage_error(run.load_agent, message, path)
@@ -204,7 +210,7 @@ class AgentProcessPathTests(RunnerCase):
                 mock.patch.object(run.os, "killpg", killpg):
             result = run.run_agent(["agent"], str(self.tmp), {"K": "v"}, self.tmp / "o.txt", self.tmp / "e.txt",
                                    self.WALL, self.GRACE)
-        self.assertGreaterEqual(result.pop("duration_seconds"), 0.0)
+        self.assertIsInstance(result.pop("duration_seconds"), float)
         return result, proc, killpg, popen
 
     def test_agent_is_started_in_its_own_session_with_redirected_output(self):
@@ -320,6 +326,10 @@ class GradeFailureTests(RunnerCase):
                 (self.tmp / "verify.json").unlink(missing_ok=True)
                 self.assertEqual(self.grade(self.verifier(payload)), (None, self.NOTE))
 
+    def test_record_that_cannot_be_read_is_invalid(self):
+        (self.tmp / "verify.json").mkdir()
+        self.assertEqual(self.grade(self.verifier(None)), (None, self.NOTE))
+
     def test_any_json_object_is_returned_and_the_exit_code_is_not_trusted(self):
         for payload, returncode in (('{"status": "pass"}', 1), ('{"status": "weird"}', 0), ("{}", 3)):
             with self.subTest(payload=payload, returncode=returncode):
@@ -348,6 +358,8 @@ class DefaultVerifyCommandTests(RunnerCase):
         run_dir = self.runs.resolve() / CASE_ID / "r1"
         self.assertEqual((code, out, err), (1, f"task_fail graded {run_dir}\n", ""))
         self.assertEqual(seen, [self.DEFAULT])
+        # the real run_agent ran a no-op child; its final group kill went to the guard, not a process
+        self.assertEqual([call.args[1] for call in self.killpg_guard.call_args_list], [signal.SIGKILL])
         self.assertEqual(json.loads((run_dir / "run.json").read_text())["verify_cmd"], self.DEFAULT)
 
 
@@ -407,7 +419,7 @@ class ModuleEntryTests(RunnerCase):
     def test_module_guard_help_exits_0(self):
         result = self.run_module("--help")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertTrue(result.stdout.startswith("usage: python3 -m bench.run "), result.stdout)
+        self.assertTrue(" ".join(result.stdout.split()).startswith("usage: python3 -m bench.run "), result.stdout)
 
     def test_module_guard_exits_with_the_usage_error_code_and_message(self):
         absent = self.tmp / "absent.json"
