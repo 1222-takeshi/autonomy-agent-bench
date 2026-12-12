@@ -33,6 +33,9 @@ ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE",
 HOST_RE = re.compile(r"[A-Za-z0-9.-]+")
 # RFC 9110 field-name token: no whitespace allowed at all.
 TOKEN_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# rewrite_head splits on "\r\n" only; a bare LF, bare CR or NUL left inside one
+# line could be read upstream as a line break of its own (header injection).
+LINE_CTL_RE = re.compile(r"[\r\n\x00]")
 
 _BAD_PREFIX = "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 BAD_REQUEST = (_BAD_PREFIX % "400 Bad Request").encode("latin-1")
@@ -116,7 +119,8 @@ def rewrite_head(head, key, upstream_host, upstream_port,
     headers keep their original order and case. ``default_port`` suppresses the
     ``:port`` on ``Host`` when it equals ``upstream_port`` (the HTTPS case).
     Raises ``ValueError`` on a bad request line, header, obs-fold continuation,
-    or an unknown ``auth_style``.
+    a bare LF, bare CR or NUL in the request line or any header line, or an
+    unknown ``auth_style``.
     """
     if auth_style not in AUTH_STYLES:
         raise ValueError("unknown auth style: %r" % (auth_style,))
@@ -131,11 +135,11 @@ def rewrite_head(head, key, upstream_host, upstream_port,
     if parts[0] not in ALLOWED_METHODS:
         raise ValueError("method not allowed")
     if (len(parts) != 3 or not parts[2].startswith("HTTP/1.")
-            or not parts[1].startswith("/")):
+            or not parts[1].startswith("/") or LINE_CTL_RE.search(request_line)):
         raise ValueError("bad request line")
     headers = []
     for raw in rest_lines:
-        if raw[:1] in (" ", "\t"):
+        if raw[:1] in (" ", "\t") or LINE_CTL_RE.search(raw):
             raise ValueError("bad header")
         if ":" not in raw:
             raise ValueError("bad header")
