@@ -216,17 +216,19 @@ class EarlySignalTests(SandboxErrorCase):
             with self.subTest(signal=signum.name):
                 self.reset()
                 handled = []
+                original = signal.getsignal(signum)
 
                 def hook():
                     handler = signal.getsignal(signum)
-                    # only a handler the module installed may be called: the default SIGINT handler would raise
-                    installed = handler not in (signal.SIG_DFL, signal.SIG_IGN, signal.default_int_handler, None)
+                    # only a handler the module installed may be called: the one that was there before (the default
+                    # SIGINT handler, or the runner's under ``unittest -c``) would raise KeyboardInterrupt
+                    installed = callable(handler) and handler not in (original, signal.default_int_handler)
                     handled.append(installed)
                     if installed:
                         handler(signum, None)
 
                 self.hook = hook
-                self.run_it([RESULT], code=0)
+                self.assertEqual(self.run_it([RESULT], code=0), 0)
                 self.assertEqual(handled, [True])
                 self.assertEqual([argv for argv in self.events if argv[:2] == ["docker", "kill"]], [])
                 self.assertEqual(self.events[0][:3], ["docker", "network", "create"])
