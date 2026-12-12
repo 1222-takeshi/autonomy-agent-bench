@@ -219,8 +219,11 @@ class EarlySignalTests(SandboxErrorCase):
 
                 def hook():
                     handler = signal.getsignal(signum)
-                    handled.append(callable(handler))
-                    handler(signum, None)
+                    # only a handler the module installed may be called: the default SIGINT handler would raise
+                    installed = handler not in (signal.SIG_DFL, signal.SIG_IGN, signal.default_int_handler, None)
+                    handled.append(installed)
+                    if installed:
+                        handler(signum, None)
 
                 self.hook = hook
                 self.run_it([RESULT], code=0)
@@ -233,6 +236,13 @@ class EarlySignalTests(SandboxErrorCase):
 
 class HandlerRestoreTests(SandboxErrorCase):
     SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+    def setUp(self):
+        super().setUp()
+        # distinct non-default handlers, so that "back to the default" or "the other signal's handler" is visible
+        # (under unittest SIGTERM is already SIG_DFL); the base class restores the originals on cleanup
+        for signum in self.SIGNALS:
+            signal.signal(signum, lambda received, frame: None)
 
     def installed_during_the_run(self):
         seen = {}
