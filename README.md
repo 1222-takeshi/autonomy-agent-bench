@@ -1,27 +1,29 @@
 # autonomy-agent-bench
 
-Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM agentの評価基盤。
-単発の競技問題に加えて、コード・設定・ログ・通信をまたぐ開発作業を評価する。
+Japanese: [docs/README.ja.md](docs/README.ja.md)
 
-**ready 4件。モデル比較は未公表。**
-- ALG-001・ALG-002・INT-001 は、固定 snapshot に意図的に入れた障害で、上流に実在するバグではない。
-- FEAT-001 は、上流にある機能を snapshot から外したもの。
-- 4件とも autoware_core 1.10.0（Apache-2.0）を使う。
+A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-| 系統 | ケース | 状態 |
+**4 cases are ready. Model comparisons have yet to be published.**
+
+- ALG-001, ALG-002, and INT-001 are faults deliberately introduced into fixed snapshots. They do not represent actual upstream bugs.
+- FEAT-001 removes an existing upstream feature from the snapshot.
+- All four cases use autoware_core 1.10.0 (Apache-2.0).
+
+| Category | Case | Status |
 |---|---|---|
-| アルゴリズムのバグ解析 | [ALG-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2): 姿勢補間のヨー角±180°境界 | ready（注入障害） |
-| アルゴリズムのバグ解析 | ALG-002: Uターンの復路で横偏差がずれる | ready（注入障害） |
-| システム統合のバグ解析 | [INT-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3): topicは見えるが届かないROS 2通信（実DDS通信で採点） | ready（注入障害） |
-| アルゴリズムの機能実装 | [FEAT-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4): 停止点を保持する軌跡再サンプリング | ready（上流の機能を外したもの） |
+| Algorithm debugging | [ALG-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2): yaw boundary at ±180° in orientation interpolation | ready (injected fault) |
+| Algorithm debugging | ALG-002: lateral deviation is incorrect on the return leg of a U-turn | ready (injected fault) |
+| System integration debugging | [INT-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3): a ROS 2 topic is visible but messages do not arrive (graded using actual DDS communication) | ready (injected fault) |
+| Algorithm feature implementation | [FEAT-001](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4): trajectory resampling that preserves stop points | ready (upstream feature removed) |
 
-統合系はQoS・DDS・namespace/remapping・TF・stamp/clockを対象に含める。
-原因の説明、機能の合否、回帰、作業時間、tokens、ツール操作を別々に記録する。
-旧LiveCodeBenchの点数とは別の評価軸とし、初期の少数例で総合順位を出さない。
+Integration cases cover QoS, DDS, namespaces and remapping, TF, timestamps, and clocks.
+The benchmark records the explanation of the cause, functional pass/fail, regressions, time spent, tokens, and tool operations separately.
+These are separate evaluation criteria from the previous LiveCodeBench scores. The initial small set of cases will not be used to produce an overall ranking.
 
-## 使い方
+## Usage
 
-Python 3.10以上、標準ライブラリのみ。現時点のコマンドは静的な台帳検査であり、モデル・ROS・ケースを実行しない。
+Requires Python 3.10 or later and uses only the standard library. The commands currently perform static catalog checks and do not run models, ROS, or cases.
 
 ```sh
 python3 -m bench.catalog cases/catalog.json
@@ -29,30 +31,29 @@ python3 -m unittest discover -s tests -v
 python3 -m bench.catalog cases/catalog.json --require-ready
 ```
 
-最後のコマンドは、全ケースが ready なので通る。
-`--require-ready`が通っても実行・証拠の真正性を検証したことにはならず、管理者の再現確認が別途必要。
+The last command passes because all cases are ready. Passing `--require-ready` does not verify that runs actually took place or that the evidence is authentic. A maintainer must reproduce them separately.
 
-## 構成と次の段階
+## Repository layout and next steps
 
-- [cases/catalog.json](cases/catalog.json): 候補と再現・昇格条件。revision等の未決値はnull。
-- [docs/protocol.md](docs/protocol.md): 入出力、採点、状態遷移、データ境界。
-- [docs/verify.md](docs/verify.md): 隔離containerで1パッケージを構築・テストする採点controller。
-- [docs/runner.md](docs/runner.md): readyケースを1回agentに解かせ、編集範囲・予算・改変を確かめて採点し、実行記録を残すrunner。
-- [docs/sandbox.md](docs/sandbox.md): 実モデルのagentを、外へはモデルのendpointにしか出られないcontainerで動かすlauncherと中継。
-- `bench/catalog.py` / `tests/`: metadata検査とnormal/edge/invalid/regressionのテスト。
-- GitHub-hosted CI: テスト・catalog・Python構文・差分空白を検査。ROSやモデルは起動しない。[CI運用](docs/ci.md)。
+- [cases/catalog.json](cases/catalog.json): candidates and the criteria for reproduction and promotion. Undecided values, such as revisions, are null.
+- [docs/protocol.md](docs/protocol.md): inputs and outputs, scoring, state transitions, and data boundaries.
+- [docs/verify.md](docs/verify.md): scoring controller that builds and tests a single package in an isolated container.
+- [docs/runner.md](docs/runner.md): runner that gives an agent one attempt at a ready case, checks the edit scope, budget, and tampering, grades the attempt, and records the run.
+- [docs/sandbox.md](docs/sandbox.md): launcher and relay for running a live model agent in a container whose outbound access is limited to the model endpoint.
+- `bench/catalog.py` / `tests/`: metadata checks and normal, edge, invalid-input, and regression tests.
+- GitHub-hosted CI checks tests, the catalog, Python syntax, and whitespace in diffs. It does not start ROS or models. See [CI operations](docs/ci.md).
 
-各ケースは、固定source・環境・隔離実行・参照修正・誤修正・回帰を用意してからreadyへ進めた。
-候補bundle・採点用テスト・参照修正・検証記録はrepo外に保管し、catalogにはSHA256だけを記録する。
-採点imageは、ALG-001が `cases/env/ros-humble-cpp/`、ほかのケースが `cases/env/<ケースID小文字>/` のDockerfileから作る。どのimageにも、編集対象のパッケージは入れない。build は apt の版を固定しないため bit 単位では再現しない。catalog が固定する image ID の tar を正本とする。
-実モデルはsandboxのcontainerで動かす。比較の前に、隔離の検証（逃げる子プロセス・時間切れ・改ざん）と比較対象モデルのrun設定を固定する。
+Each case was promoted to ready after its pinned source, environment, isolated execution, reference fix, incorrect fix, and regression checks were prepared.
+Candidate bundles, scoring tests, reference fixes, and verification records are kept outside the repository. The catalog records only SHA256 hashes for them.
+The scoring image for ALG-001 is built from the Dockerfile in `cases/env/ros-humble-cpp/`. The other cases use the Dockerfile in `cases/env/<lowercase-case-id>/`. None of the images contains the package to be edited. Builds are not bit-for-bit reproducible because apt versions are unpinned. The tar archive for the image ID pinned in the catalog is authoritative.
+Live models run in sandbox containers. Before comparing models, the isolation checks (escaping child processes, timeouts, and tampering) and the run settings for the models being compared will be fixed.
 
-## データと出典
+## Data and sources
 
-このrepoはpublic。第三者source・rosbag・地図・大きな生成物・raw結果・参照解はcommitしない。
-取得元、revision、ライセンス、artifactのSHA256を記録し、候補側には問題に必要なsnapshotだけを渡す。
-registryへ公開しないimageは、`runtime.image`の`@sha256:`にローカルのimage IDを記録する。保管したtarを`docker load`して使い、tarのSHA256は検証記録に残す。
-実車・実ネットワークの設定変更や走行試験を評価に含めない。コードと文書は[Apache-2.0](LICENSE)。bundleに含める上流のsourceは各repositoryのライセンス（catalogの`source.license`）に従う。第三者データを追加する場合は出典と利用条件を確認する。
+This repository is public. Third-party source, rosbags, maps, large generated artifacts, raw results, and reference solutions are not committed.
+The source location, revision, license, and artifact SHA256 are recorded. Candidates receive only the snapshot needed for the problem.
+For images not published to a registry, `runtime.image` records the local image ID after `@sha256:`. Load the archived tar with `docker load`. The tar's SHA256 is recorded in the verification records.
+The evaluation excludes configuration changes to real vehicles and networks, as well as driving tests. Code and documentation are licensed under [Apache-2.0](LICENSE). Upstream source included in bundles follows each repository's license (`source.license` in the catalog). Check provenance and terms of use before adding third-party data.
 
-- [Autoware公式インストール手順](https://docs.autoware.org/main/installation/autoware/source-installation/): 対象revisionに合うROS環境を選び、ケースごとに固定する。
-- [ROS 2公式QoS仕様](https://github.com/ros2/ros2_documentation/blob/humble/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst): 提供/要求の互換性と遅延参加の契約を参照する。
+- [Official Autoware installation instructions](https://docs.autoware.org/main/installation/autoware/source-installation/): select the ROS environment that matches the target revision and pin it for each case.
+- [Official ROS 2 QoS documentation](https://github.com/ros2/ros2_documentation/blob/humble/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst): see the offered/requested compatibility rules and the behavior for late joiners.
