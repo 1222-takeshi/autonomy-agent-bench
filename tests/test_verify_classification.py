@@ -136,12 +136,14 @@ class AggregationTests(CollectCase):
 
 
 class SkippedTagCharacterizationTests(CollectCase):
-    """Pins today's handling of the real gtest ``<skipped>`` tag; it is not an endorsement.
+    """Pins today's handling of gtest's skip output; it is not an endorsement.
 
-    gtest (1.10+) writes ``<skipped/>`` for GTEST_SKIP(), but bench.verify only
-    treats the tag ``skip`` as a skip, so ``<skipped>`` is classified as a pass.
-    Whether to follow the real gtest format is an open owner decision; these
-    tests exist so that a change to it is deliberate and visible.
+    gtest 1.11+ writes a ``<skipped/>`` child for GTEST_SKIP(), while 1.10.x
+    (ROS 2 Humble's gtest_vendor) only sets ``result="skipped"`` on the
+    testcase. bench.verify treats just the tag ``skip`` as a skip, so both real
+    forms are classified as a pass. Whether to follow the real gtest format is
+    an open owner decision; these tests exist so that a change to it is
+    deliberate and visible.
     """
 
     def test_characterization_skipped_tag_is_classified_pass(self):
@@ -159,6 +161,25 @@ class SkippedTagCharacterizationTests(CollectCase):
         for children in (("<skipped/>", FAILURE), (FAILURE, "<skipped/>")):
             with self.subTest(children=children):
                 self.assertEqual(self.classify(*children), "fail")
+
+    def test_characterization_result_skipped_attribute_is_classified_pass(self):
+        tests = self.collect('<testcase classname="S" name="only" status="run" result="skipped"/>')
+        self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
+
+    def test_characterization_result_skipped_attribute_never_hides_a_failure(self):
+        tests = self.collect(
+            '<testcase classname="S" name="only" status="run" result="skipped">' + FAILURE + "</testcase>")
+        self.assertEqual(tests, [dict(suite="S", name="only", status="fail")])
+
+
+class DuplicateTestcaseTests(CollectCase):
+    """collect_tests keeps the first record per (suite, name); that record must be order independent."""
+
+    def test_first_duplicate_with_skip_then_failure_is_recorded_as_fail(self):
+        tests = self.collect(testcase_xml("dup", SKIP, FAILURE), testcase_xml("dup"))
+        self.assertEqual(tests, [dict(suite="S", name="dup", status="fail")])
+        self.assertEqual(verify.evaluate(0, tests, ""),
+                         dict(status="task_fail", phase="test", note="1 test(s) failed"))
 
 
 if __name__ == "__main__":
