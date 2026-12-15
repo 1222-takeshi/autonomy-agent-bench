@@ -59,7 +59,7 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）
 - `timed_out`: timeout を超えた走査かどうかの真偽
 - `workspace_sha256`, `tests_sha256`: 入力とテストの決定論的ハッシュ
-  （`.git/` `build/` `install/` `log/` を除外し、相対パスとファイルバイトで計算）
+  （ルート直下の `build/` `install/` `log/` と、深さを問わず `.git/` を除外し、相対パスとファイルバイトで計算。`bench/workspace.py` の無視規則と同じ）
 - `docker_argv`: 実行したdocker.argv（リスト）
 - `exit_code`
 - `start_utc` / `end_utc` / `duration_seconds`
