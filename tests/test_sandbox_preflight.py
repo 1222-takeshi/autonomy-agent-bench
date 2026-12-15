@@ -235,6 +235,31 @@ class NormalArgumentTests(PreflightCase):
             *[("docker", argv) for argv in TEARDOWN]])
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 
+    def test_non_default_arguments_reach_the_argvs_unchanged(self):
+        self.args.egress_image, self.args.agent_image = "egress:other", "agent:{case}"
+        self.args.endpoint, self.args.model, self.args.max_turns = "https://api.example.test", "m-2", 7
+        self.args.memory, self.args.cpus = "2g", "1"
+        self.args.auth_style, self.args.client_auth = "bearer", "oauth"
+        self.env["BENCH_CASE_ID"] = "CASE-9"
+        self.assertEqual(self.run_it(), 0)
+        egress_src = str(Path(sandbox.__file__).with_name("egress.py").resolve())
+        names = sandbox.names("r1")
+        egress = sandbox.egress_argv(names, "egress:other", egress_src, str(self.key),
+                                     ("https", "api.example.test", 443), "bearer")
+        agent = sandbox.agent_argv(names, "agent:case-9", str(self.tmp / "ws"), str(self.prompt),
+                                   "m-2", 7, "2g", "1", "oauth")
+        self.assertEqual([argv for kind, argv in self.events if kind == "popen"], [agent])
+        self.assertEqual([argv for kind, argv in self.events if kind == "docker" and argv[:2] == ["docker", "run"]],
+                         [egress])
+        self.assertEqual(egress[-2:], ["--auth-style", "bearer"])
+        self.assertIn("18888=api.example.test:443", egress)
+        self.assertIn("egress:other", egress)
+        self.assertIn("agent:case-9", agent)
+        self.assertEqual(agent[agent.index("--memory") + 1], "2g")
+        self.assertEqual(agent[agent.index("--cpus") + 1], "1")
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN=" + sandbox.DUMMY_OAUTH_TOKEN, agent)
+        self.assertEqual(agent[-5:-3], ["m-2", "7"])
+
     def test_every_argv_is_built_before_the_first_docker_call(self):
         order = []
 
