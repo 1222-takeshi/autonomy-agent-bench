@@ -8,6 +8,7 @@ environment values or host paths, which may hold local or secret data.
 """
 import argparse
 import json
+import math
 import sys
 from collections import Counter
 from pathlib import Path
@@ -133,7 +134,9 @@ def summarize(runs):
     """Collapse runs into one row per (case_id, agent), sorted by case then agent.
 
     ``infra_error`` and incomplete runs are counted and shown, but excluded from
-    ``scored`` and from the medians.
+    ``scored`` and from the medians. A duration that is not finite or is negative,
+    and a negative usage count, are ignored (``json.loads`` accepts NaN and
+    Infinity); the run itself is still counted.
     """
     grouped = {}
     for run in runs:
@@ -158,7 +161,8 @@ def summarize(runs):
         durations = []
         for run in scored:
             seconds = run["record"].get("duration_seconds")
-            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
+            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) \
+                    and math.isfinite(seconds) and seconds >= 0:
                 durations.append(seconds / 60)
         median_minutes = round(median(durations), 1) if durations else None
 
@@ -169,7 +173,7 @@ def summarize(runs):
                 if not isinstance(usage, dict):
                     continue
                 value = usage.get(field)
-                if isinstance(value, int) and not isinstance(value, bool):
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                     values.append(value)
             value = median(values)
             return round(value) if value is not None else None
