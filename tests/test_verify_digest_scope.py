@@ -129,7 +129,7 @@ class RootLevelNamesAndGitStayIgnoredTests(TreeCase):
             with self.subTest(rel=rel):
                 self.assertEdit(rel, changes=False)
 
-    def test_root_level_ignored_names_come_from_workspace_rules(self):
+    def test_workspace_ignore_constants_are_pinned(self):
         self.assertEqual(set(ROOT_ONLY_NAMES), set(workspace.IGNORED_TOP))
         self.assertEqual({".git"}, set(workspace.IGNORED_ANY))
 
@@ -162,6 +162,8 @@ class SymlinkTests(TreeCase):
         self.assertEqual(self.digest(), before_link)
 
     def test_directory_symlink_is_not_followed(self):
+        # Relies on Path.rglob not descending into symlinked directories; this
+        # guards against a walker that follows links replacing it.
         outside_dir = self.tmp / "outside-dir"
         self.put("x.txt", "v1\n", root=outside_dir)
         baseline = self.digest()
@@ -181,7 +183,13 @@ class SymlinkTests(TreeCase):
 
 
 class MatchesWorkspaceSnapshotTests(TreeCase):
-    """The digest sees exactly the files ``workspace.snapshot`` records."""
+    """For ordinary files below directories, the digest moves exactly when
+    ``workspace.snapshot`` records the file.
+
+    Not covered on purpose: files whose own name equals an ignored name (the
+    digest still skips them, the snapshot records them) and symlinks (the digest
+    never hashes them, the snapshot records them as ``symlink``).
+    """
 
     LAYOUT = (
         "src/pkg/main.cpp", "src/pkg/test/case.cpp",
