@@ -65,10 +65,10 @@ def unknown_client_auth(test):
 # ``via_main`` is false where ``main`` itself would already refuse the value (argparse choices).
 BAD_ARGUMENTS = (
     Case("invalid endpoint", bad_endpoint, "invalid endpoint", True),
-    Case("max_turns below 1", bad_max_turns, "max_turns", True),
-    Case("relative workspace", relative_workspace, "workspace", True),
-    Case("relative key file", relative_key_file, "key file", True),
-    Case("relative usage file", relative_usage_file, "prompt file", True),
+    Case("max_turns below 1", bad_max_turns, "max_turns must be a positive int", True),
+    Case("relative workspace", relative_workspace, "workspace and prompt file must be absolute", True),
+    Case("relative key file", relative_key_file, "egress source and key file must be absolute", True),
+    Case("relative usage file", relative_usage_file, "workspace and prompt file must be absolute", True),
     Case("unknown client auth", unknown_client_auth, "client_auth", False),
 )
 
@@ -259,6 +259,16 @@ class NormalArgumentTests(PreflightCase):
         self.assertEqual(agent[agent.index("--cpus") + 1], "1")
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN=" + sandbox.DUMMY_OAUTH_TOKEN, agent)
         self.assertEqual(agent[-5:-3], ["m-2", "7"])
+
+    def test_a_missing_client_auth_attribute_defaults_to_api_key(self):
+        del self.args.client_auth
+        self.assertEqual(self.run_it(), 0)
+        names = sandbox.names("r1")
+        agent = sandbox.agent_argv(names, "agent:img", str(self.tmp / "ws"), str(self.prompt),
+                                   "m-1", 200, "8g", "4", "api-key")
+        self.assertEqual([argv for kind, argv in self.events if kind == "popen"], [agent])
+        self.assertIn("ANTHROPIC_API_KEY=" + sandbox.DUMMY_KEY, agent)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN=" + sandbox.DUMMY_OAUTH_TOKEN, agent)
 
     def test_every_argv_is_built_before_the_first_docker_call(self):
         order = []
