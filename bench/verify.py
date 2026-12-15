@@ -20,8 +20,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bench.workspace import IGNORED_ANY, IGNORED_TOP
+
 SCHEMA_VERSION = 1
-SKIPPED_PATHS = frozenset([".git", "build", "install", "log"])
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -71,10 +72,12 @@ def _utcnow():
 def sha256_tree(root):
     """Deterministic sha256 over sorted relative paths and file bytes.
 
-    Skips directories that hold generated or non-input data so the value is
-    stable across runs. Symlinks are never followed or hashed (defence in depth:
-    an input workspace with symlinks is already rejected before this is called).
-    Returns None when the root is missing.
+    Skips the same directories as ``bench.workspace.snapshot`` so the value is
+    stable across runs: ``IGNORED_TOP`` (build/install/log) only directly under
+    ``root`` and ``IGNORED_ANY`` (.git) at any depth. A nested ``src/pkg/log/``
+    is ordinary input and is hashed. Symlinks are never followed or hashed
+    (defence in depth: an input workspace with symlinks is already rejected
+    before this is called). Returns None when the root is missing.
     """
     path = Path(root)
     if not path.is_dir():
@@ -82,7 +85,8 @@ def sha256_tree(root):
     entries = []
     for entry in sorted(path.rglob("*"), key=str):
         rel = str(entry.relative_to(path))
-        if any(part in SKIPPED_PATHS for part in rel.split("/")):
+        parts = rel.split("/")
+        if parts[0] in IGNORED_TOP or any(part in IGNORED_ANY for part in parts):
             continue
         if entry.is_symlink():
             continue
