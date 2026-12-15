@@ -186,9 +186,10 @@ class MatchesWorkspaceSnapshotTests(TreeCase):
     """For ordinary files below directories, the digest moves exactly when
     ``workspace.snapshot`` records the file.
 
-    Not covered on purpose: files whose own name equals an ignored name (the
-    digest still skips them, the snapshot records them) and symlinks (the digest
-    never hashes them, the snapshot records them as ``symlink``).
+    Not covered on purpose: files named build/install/log directly under the
+    root and files named ``.git`` at any depth (the digest still skips them, the
+    snapshot records them), and symlinks (the digest never hashes them, the
+    snapshot records them as ``symlink``).
     """
 
     LAYOUT = (
