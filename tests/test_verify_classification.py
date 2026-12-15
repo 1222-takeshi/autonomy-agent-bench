@@ -88,6 +88,24 @@ class SingleMarkerRegressionTests(CollectCase):
         self.assertEqual(self.classify(SKIP, SKIP), "skip")
 
 
+class NestedMarkerCharacterizationTests(CollectCase):
+    """Pins that markers are searched in every descendant of the testcase.
+
+    gtest writes its markers as direct children, so this is incidental to
+    ``testcase.iter()``; it is fixed here so that narrowing the search to direct
+    children is a deliberate change rather than a silent one.
+    """
+
+    def test_characterization_nested_failure_is_fail(self):
+        self.assertEqual(self.classify("<properties>" + FAILURE + "</properties>"), "fail")
+
+    def test_characterization_nested_skip_is_skip(self):
+        self.assertEqual(self.classify("<properties>" + SKIP + "</properties>"), "skip")
+
+    def test_characterization_nested_failure_beats_a_direct_skip(self):
+        self.assertEqual(self.classify(SKIP, "<properties>" + FAILURE + "</properties>"), "fail")
+
+
 class AggregationTests(CollectCase):
     """A hidden failure must not let the whole run pass (collect_tests -> evaluate)."""
 
