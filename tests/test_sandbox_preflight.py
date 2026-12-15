@@ -4,8 +4,8 @@ An argument the launcher can check without Docker (the endpoint, ``max_turns``,
 an absolute workspace, key file and prompt file, the client auth mode) must fail
 as a ``UsageError`` -- exit 2 with one stderr line -- before ``docker network
 create`` runs, so no network, container, prompt or usage file is left behind.
-``docker`` and ``popen`` are fakes: no Docker, container, network or signal is
-touched, and every input is a synthetic value in a temporary directory.
+``docker`` and ``popen`` are fakes: no Docker, container or network is touched and
+no signal is sent, and every input is a synthetic value in a temporary directory.
 """
 import contextlib
 import io
@@ -179,8 +179,10 @@ class BadArgumentTests(PreflightCase):
                 self.build()
                 case.apply(self)
                 before = self.tree()
+                handlers = [signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)]
                 with self.assertRaises(sandbox.UsageError):
                     self.run_it()
+                self.assertEqual([signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)], handlers)
                 self.assertEqual(self.tree(), before)
                 self.assertFalse(self.prompt.exists())
                 self.assertFalse(self.usage.exists())
