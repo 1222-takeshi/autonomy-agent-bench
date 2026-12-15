@@ -287,12 +287,15 @@ def run_in_docker(argv, timeout):
 
 
 def _classify_testcase(suite, name, testcase):
-    for child in testcase.iter():
-        if child.tag in ("failure", "error"):
-            return dict(suite=suite, name=name, status="fail")
-        if child.tag == "skip":
-            return dict(suite=suite, name=name, status="skip")
-    return dict(suite=suite, name=name, status="pass")
+    """failure/error beat skip regardless of child order; skip applies only if nothing failed."""
+    tags = {child.tag for child in testcase.iter()}
+    if tags & {"failure", "error"}:
+        status = "fail"
+    elif "skip" in tags:
+        status = "skip"
+    else:
+        status = "pass"
+    return dict(suite=suite, name=name, status=status)
 
 
 def collect_tests(tests_root):
