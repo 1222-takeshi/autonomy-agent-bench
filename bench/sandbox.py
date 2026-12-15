@@ -354,6 +354,16 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     if (not os.path.isfile(args.key_file)) or oct(os.stat(args.key_file).st_mode & 0o777) != "0o600":
         raise UsageError("key file must be a regular file with mode 600")
     prompt_path = Path(usage_file).with_name("prompt.md")
+    # Build every argv before any file write or docker call: a bad argument is
+    # a UsageError (exit 2), not a failure swallowed below (exit 3) after the
+    # network already exists.
+    egress_command = egress_argv(
+        names_obj, args.egress_image, _egress_src(), args.key_file,
+        parse_endpoint(args.endpoint), args.auth_style)
+    agent_command = agent_argv(
+        names_obj, args.agent_image, workspace, str(prompt_path),
+        args.model, args.max_turns, args.memory, args.cpus,
+        getattr(args, "client_auth", "api-key"))
     write_prompt(task_file, rules_text(editable_paths, wall_seconds, tool_calls), str(prompt_path))
 
     state = {"proc": None}
@@ -371,19 +381,13 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         try:
             if _docker(docker, ["docker", "network", "create", "--internal", names_obj["network"]], 120):
                 raise RuntimeError("network create failed")
-            if _docker(docker, egress_argv(
-                    names_obj, args.egress_image, _egress_src(), args.key_file,
-                    parse_endpoint(args.endpoint), args.auth_style), 120):
+            if _docker(docker, egress_command, 120):
                 raise RuntimeError("egress start failed")
             if _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
                 raise RuntimeError("network connect failed")
             if not _egress_ready(docker, names_obj["egress"]):
                 raise RuntimeError("egress did not become ready")
-            proc = popen(agent_argv(
-                names_obj, args.agent_image, workspace, str(prompt_path),
-                args.model, args.max_turns, args.memory, args.cpus,
-                getattr(args, "client_auth", "api-key")),
-                stdout=subprocess.PIPE, text=True)
+            proc = popen(agent_command, stdout=subprocess.PIPE, text=True)
             state["proc"] = proc
             for line in proc.stdout:
                 out.write(line)
