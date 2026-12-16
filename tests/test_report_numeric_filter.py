@@ -69,6 +69,7 @@ class DurationFilterTests(NumericFilterCase):
                 self.put_good_durations(case)
                 record = make_record(case, "r3", "alpha", "task_fail", SENTINEL)
                 raw = json.dumps(record).replace(json.dumps(SENTINEL), literal)
+                self.assertIn(literal, raw)  # the sentinel was really replaced
                 self.put(case, "r3", raw=raw)
                 self.assertEqual(self.median_minutes(case), 1.5)
 
@@ -108,6 +109,13 @@ class DurationFilterTests(NumericFilterCase):
         self.put_run("r1", "pass", 30.0)
         self.put_run("r2", "task_fail", 90)
         self.assertEqual(self.median_minutes(), 1.0)
+
+    def test_huge_int_duration_within_float_range_is_still_adopted(self):
+        # An int is always finite, but math.isfinite(int) overflows above ~1.8e308,
+        # and 10 ** 310 / 60 is still a representable float.
+        self.put_good_durations()
+        self.put_run("r3", "invalid_submission", 10 ** 310)
+        self.assertEqual(self.median_minutes(), 2.0)
 
     def test_non_numeric_durations_are_still_ignored(self):
         for index, bad in enumerate(("slow", None, [60], {"s": 60}, "__missing__")):
