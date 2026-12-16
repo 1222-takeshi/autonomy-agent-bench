@@ -42,8 +42,28 @@ BAD_REQUEST = (_BAD_PREFIX % "400 Bad Request").encode("latin-1")
 BAD_GATEWAY = (_BAD_PREFIX % "502 Bad Gateway").encode("latin-1")
 
 
+# ValueError text -> reason code for the one-line reject log. An unlisted text is
+# logged as bad_request, so a new check can never put its message in the log.
+REJECT_REASONS = {
+    "head too large": "head_too_large",
+    "connection closed": "connection_closed",
+    "method not allowed": "method_not_allowed",
+    "bad request line": "bad_request_line",
+    "bad header": "bad_header",
+}
+DEFAULT_REJECT_REASON = "bad_request"
+
+
 class UsageError(Exception):
     """The gateway itself was invoked badly: bad argv, key, or listen port."""
+
+
+class ConnectionClosed(ValueError):
+    """The peer closed or broke the connection; ``received`` bytes had arrived."""
+
+    def __init__(self, received):
+        super().__init__("connection closed")
+        self.received = received
 
 
 def parse_route(spec):
@@ -91,7 +111,8 @@ def read_head(sock, max_bytes):
 
     ``head`` keeps the terminator; ``rest`` holds any bytes read past it.
     Raises ``ValueError("head too large")`` past ``max_bytes`` without the
-    terminator, or ``ValueError("connection closed")`` when the peer closes.
+    terminator, or ``ConnectionClosed`` (a ``ValueError`` saying "connection
+    closed") when the peer closes or errors.
     """
     buffer = b""
     while True:
@@ -103,9 +124,9 @@ def read_head(sock, max_bytes):
         try:
             data = sock.recv(CHUNK_SIZE)
         except OSError:
-            raise ValueError("connection closed")
+            raise ConnectionClosed(len(buffer))
         if not data:
-            raise ValueError("connection closed")
+            raise ConnectionClosed(len(buffer))
         buffer += data
 
 
@@ -265,6 +286,18 @@ def _write_log(line):
         pass
 
 
+def _listen_port(client):
+    try:
+        return client.getsockname()[1]
+    except OSError:
+        return 0
+
+
+def _log_reject(client, log_prefix, reason):
+    """Log ``<prefix> <listen port> REJECT <reason>``; never the rejected input."""
+    _write_log("%s %d REJECT %s\n" % (log_prefix, _listen_port(client), reason))
+
+
 def _reject_client(client):
     """Drop a client that arrived with no free slot.
 
@@ -293,13 +326,18 @@ def handle_http(client, upstream, key, idle_timeout, max_head_bytes,
             path = parts[1].split(b"?", 1)[0].decode("latin-1")
         head = rewrite_head(head, key, upstream[0], upstream[1],
                             auth_style=auth_style, default_port=default_port)
-    except ValueError:
+    except ValueError as exc:
+        # A peer that sent nothing is a port probe, not a rejected request.
+        if not (isinstance(exc, ConnectionClosed) and exc.received == 0):
+            _log_reject(client, log_prefix,
+                        REJECT_REASONS.get(str(exc), DEFAULT_REJECT_REASON))
         _respond(client, BAD_REQUEST)
         client.close()
         return
     try:
         upstream_sock = connect(upstream, CONNECT_TIMEOUT)
     except OSError:
+        _log_reject(client, log_prefix, "bad_gateway")
         _respond(client, BAD_GATEWAY)
         client.close()
         return
@@ -310,13 +348,11 @@ def handle_http(client, upstream, key, idle_timeout, max_head_bytes,
     try:
         upstream_sock.sendall(head + rest)
     except OSError:
+        _log_reject(client, log_prefix, "upstream_send_failed")
         _safe_close(upstream_sock)
         _safe_close(client)
         return
-    try:
-        listen_port = client.getsockname()[1]
-    except OSError:
-        listen_port = 0
+    listen_port = _listen_port(client)
     try:
         relay(client, upstream_sock, idle_timeout)
     except Exception:  # noqa: BLE001 - a relay failure must not break the loop
