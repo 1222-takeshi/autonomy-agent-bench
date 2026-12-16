@@ -1,0 +1,140 @@
+{
+  "schema_version": "1",
+  "id": "lqr_ackermann",
+  "unit_id": "lqr_ackermann_rust",
+  "title": "LQR Ackermann (Rust 2021)",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "ready_status": "not ready; owner decision required",
+  "track": "control",
+  "track_note": "provisional label for grouping; not a catalog track assignment",
+  "version": "0.1.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "fully synthetic; generator/generate.py and samples/practice_seed_7.json are byte-identical copies of the Python draft lqr_ackermann materials; no upstream code or hidden material",
+  "authoring_note": "AI-assisted draft prototype, 2026-12; exact tool and model identifiers are recorded privately.",
+  "language": "rust2021",
+  "runtime": {
+    "prototype_environment": "rustc 1.95.0",
+    "edition": "2021",
+    "allowed_libraries": "Rust standard library only"
+  },
+  "toolchain": {
+    "pinned_in_meta": {
+      "compiler": "rustc 1.95.0",
+      "edition": "2021",
+      "flags": [
+        "--edition=2021",
+        "-D",
+        "warnings"
+      ]
+    },
+    "offline": true,
+    "single_crate": true,
+    "provisioning": "not yet done; CI and toolchain provisioning are not defined",
+    "owner_decision_required": true
+  },
+  "style": {
+    "formatter": "default rustfmt style for edition 2021 (rustfmt --check --edition 2021); no custom rustfmt.toml committed",
+    "linter": "compiler warnings via -D warnings; no separate linter configuration",
+    "graded": false
+  },
+  "dependencies": [],
+  "entry_point": "starter/solution.rs:steer",
+  "interface_module": "starter/lqr_api.rs",
+  "editable_paths": [
+    "starter/solution.rs"
+  ],
+  "readonly_paths": [
+    "starter/lqr_api.rs",
+    "starter/test_smoke.rs"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "shared_with": "python draft lqr_ackermann (byte-identical copy)",
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "runtime": "CPython 3.12.3",
+    "runtime_allowed_libraries": "Python standard library only",
+    "rng": "Python random.Random(seed) under pinned CPython 3.12.3 (input-generation RNG only; the candidate algorithm is deterministic and uses no RNG)",
+    "positional_seed": true
+  },
+  "input_distribution": {
+    "shared_generator": true,
+    "generator_runtime": "CPython 3.12.3",
+    "generator_sha256": "3db121c51c6a4e460bd384a992518866cdae6726310d17243186479b1b95bfd7",
+    "sample_sha256": "6f05574012a1f60933243329a0f33e3a399e8f636b211bf6dfd1cf9548635bfa",
+    "byte_identical_to_python_draft": true,
+    "limitations": "Generator fixes speed_mps=1.0, dt_s=0.2, q=[3,1], q_final=[6,2], r=0.8 and max_steer_rad=0.7, draws state only from [0.25,0.65] and [0.05,0.15], and horizon_steps only from [5,8]; valid boundaries such as zero speed, one step, zero or limiting weights, negative errors and extreme range endpoints are not covered; all language units share this distribution."
+  },
+  "public_commands": {
+    "build": "rustc --edition=2021 -D warnings starter/test_smoke.rs -o lqr_smoke",
+    "smoke_test": "./lqr_smoke",
+    "smoke_test_expectation": "exit 0 on the unsolved starter (interface shape and documented one-step zero-final-weight trivial case only)",
+    "working_directory": "case directory"
+  },
+  "public_seeds": [
+    7
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "6f05574012a1f60933243329a0f33e3a399e8f636b211bf6dfd1cf9548635bfa",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json",
+      "shared_with": "python draft lqr_ackermann (byte-identical copy)"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7
+    ],
+    "held_out": "not committed; produced by the same generator outside the public repository"
+  },
+  "tolerance_policy": {
+    "scope": "provisional local checks",
+    "steering_error_rad": 1e-09,
+    "rationale": "Allows round-off between trajectory elimination and Riccati recursion; the same tolerance is used for the Python draft and is not merged across languages."
+  },
+  "validation_split": {
+    "accepted_range": "state magnitudes at most 10 m and 0.5 rad; speed_mps in [0, 10]; wheelbase_m in [0.5, 5]; dt_s in [0.02, 0.5]; horizon_steps an integer in [1, 40]; q and q_final entries in [0, 100]; r in [0.01, 100]; max_steer_rad in (0, 0.7]",
+    "harness": [
+      "JSON parsing",
+      "missing fields",
+      "wrong JSON types",
+      "booleans",
+      "malformed array shape fixed by the typed struct",
+      "integer fields converted to i32 with Python's type judgement and no truncation, rounding or wraparound; non-integral or out-of-i32-range horizon_steps rejected",
+      "real fields converted to binary64 with Python's correctly rounded decimal-to-binary64 conversion; inexact values such as dt_s 0.2 are accepted and range-checked after conversion"
+    ],
+    "candidate": [
+      "non-finite double values",
+      "out-of-range values for state, speed_mps, wheelbase_m, dt_s, horizon_steps, q, q_final, r and max_steer_rad",
+      "horizon_steps outside [1, 40] after conversion",
+      "returns Err without panicking; error message text and length are not graded"
+    ],
+    "extra_fields": "not rejected; matches the Python original, which does not specify extra-field rejection",
+    "reporting": "Python direct-API structural and value checks are candidate results; for this typed unit, harness structural rejections are reported separately as harness checks and not counted for or against candidate validation",
+    "note": "The typed struct fixes array lengths at compile time; the candidate does not parse JSON and is not required to detect missing fields, wrong JSON types, booleans or non-integral/out-of-range integers. The Python original validates the dict directly with ValueError; the Rust candidate owns only post-conversion checks."
+  },
+  "budgets": {
+    "grading": "owner decision required"
+  },
+  "pass_lines": null,
+  "limitations": [
+    "Checks cover the finite-horizon objective, the model, saturation, and validation. The linearized model omits path curvature, speed variation, actuator lag, and steering constraints inside the optimization.",
+    "Generator distribution limitation: the shared generator fixes speed_mps=1.0, dt_s=0.2, q=[3,1], q_final=[6,2], r=0.8 and max_steer_rad=0.7, draws state only from [0.25,0.65] and [0.05,0.15], and horizon_steps only from [5,8]; it does not cover valid boundaries such as zero speed, one step, zero or limiting weights, negative errors or extreme range endpoints. All language units share this distribution.",
+    "Starter is unsolved and returns Ok(0.0) without validation; the public smoke test checks interface shape and the documented one-step zero-final-weight trivial case only.",
+    "Harness-vs-candidate validation split: the harness owns JSON parsing, missing fields, wrong JSON types, booleans, fixed-array shape, lossless integer conversion with no truncation/rounding/wraparound and Python-equivalent binary64 conversion for real fields; the candidate owns post-conversion non-finite, range and horizon checks. Python direct-API structural checks remain candidate duties and are reported separately from harness structural checks.",
+    "The shared generator uses Python random.Random(seed) under pinned CPython 3.12.3 as an input-generation RNG; the candidate algorithm is deterministic and uses no RNG.",
+    "Controls, hidden grading checks and held-out data are outside the public repository and were not created or verified in this bundle.",
+    "Toolchain provisioning and CI are not yet done; cross-language score comparability requires a verified runner and separate per-language reporting."
+  ],
+  "file_sha256": {
+    "starter/lqr_api.rs": "3c8b89fafb19aa29e32d67fe76fed90fa4a623dd5378473220c0ae80a9904a94",
+    "starter/test_smoke.rs": "83c2934dc761942a48151c56d476b504844adb9a1054a0b530b97aa033b413de",
+    "generator/generate.py": "3db121c51c6a4e460bd384a992518866cdae6726310d17243186479b1b95bfd7"
+  }
+}
