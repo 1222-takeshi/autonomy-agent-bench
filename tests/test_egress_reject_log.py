@@ -29,7 +29,7 @@ UPSTREAM = ("up.example", 8080)
 MAX_HEAD = 4096
 OK_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 SECRETS = (KEY, CLIENT_KEY, "hunter2", "secretquery", "token=", "?", "agent.local", "/v1/models")
-LINE_RE = re.compile(r"(?:http|https) \d+ REJECT [a-z_]+\n")
+LINE_RE = re.compile(r"\A(?:http|https) \d+ REJECT [a-z_]+\n\Z")
 
 
 def head(request_line, *lines):
@@ -259,6 +259,7 @@ class NamelessSocket(socket.socket):
 
     def __init__(self, sock):
         super().__init__(fileno=sock.detach())
+        self.settimeout(5)  # a rebuilt socket loses the timeout; keep recv waiting for a late head
 
     def getsockname(self):
         raise OSError("injected getsockname failure")
