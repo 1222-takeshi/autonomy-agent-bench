@@ -185,7 +185,7 @@ class HandleHttpInjectionTests(unittest.TestCase):
         return out.getvalue() + err.getvalue()
 
     def test_rejected_heads_get_400_and_never_connect_upstream(self):
-        for name, (raw, _) in REJECTED.items():
+        for name, (raw, message) in REJECTED.items():
             with self.subTest(name):
                 client, far = self.sockets()
                 far.sendall(raw)
@@ -196,7 +196,7 @@ class HandleHttpInjectionTests(unittest.TestCase):
                 self.assertEqual(response, egress.BAD_REQUEST)
                 self.assertEqual(client.fileno(), -1)
                 self.assertNotIn(KEY.encode(), response)
-                self.assertEqual(logged, "")
+                self.assertRegex(logged, r"^http \d+ REJECT %s\n$" % message.replace(" ", "_"))
 
     def test_valid_head_still_reaches_upstream_rewritten(self):
         raw = head("POST /v1/chat HTTP/1.1", "Host: agent.local", "Authorization: Bearer dummy",
