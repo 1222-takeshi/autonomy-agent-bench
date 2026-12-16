@@ -162,7 +162,7 @@ def summarize(runs):
         for run in scored:
             seconds = run["record"].get("duration_seconds")
             if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) \
-                    and math.isfinite(seconds) and seconds >= 0:
+                    and (isinstance(seconds, int) or math.isfinite(seconds)) and seconds >= 0:
                 durations.append(seconds / 60)
         median_minutes = round(median(durations), 1) if durations else None
 
