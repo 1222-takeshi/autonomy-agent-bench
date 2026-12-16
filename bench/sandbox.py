@@ -15,6 +15,11 @@ import sys
 import time
 from pathlib import Path
 
+if __package__:
+    from . import opencode
+else:
+    import opencode
+
 
 SCHEMA_VERSION = 1
 RULES_VERSION = 1
@@ -168,19 +173,11 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
     ]
 
 
-def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
-               memory="8g", cpus="4", client_auth="api-key"):
-    """Return the ``docker run`` argv for the agent container."""
+def _agent_prefix(names, workspace, prompt_file, memory, cpus, interactive):
     if (not os.path.isabs(workspace)) or (not os.path.isabs(prompt_file)):
         raise UsageError("workspace and prompt file must be absolute")
-    if client_auth not in CLIENT_AUTHS:
-        raise UsageError("unknown client_auth: " + repr(client_auth))
-    command = client_command(model, max_turns)
-    client_env = ("CLAUDE_CODE_OAUTH_TOKEN=" + DUMMY_OAUTH_TOKEN
-                  if client_auth == "oauth"
-                  else "ANTHROPIC_API_KEY=" + DUMMY_KEY)
     return [
-        "docker", "run", "--rm", "-i", "--name", names["agent"],
+        "docker", "run", "--rm", *(["-i"] if interactive else []), "--name", names["agent"],
         "--network", names["network"],
         "--user", "1000:1000", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
@@ -190,6 +187,19 @@ def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
         "--mount", "type=bind,source=%s,target=/work" % workspace,
         "--mount", "type=bind,source=%s,target=/run/task/PROMPT.md,readonly" % prompt_file,
         "-w", "/work",
+    ]
+
+
+def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
+               memory="8g", cpus="4", client_auth="api-key"):
+    """Return the Claude Code container argv."""
+    if client_auth not in CLIENT_AUTHS:
+        raise UsageError("unknown client_auth: " + repr(client_auth))
+    command = client_command(model, max_turns)
+    client_env = ("CLAUDE_CODE_OAUTH_TOKEN=" + DUMMY_OAUTH_TOKEN
+                  if client_auth == "oauth"
+                  else "ANTHROPIC_API_KEY=" + DUMMY_KEY)
+    return _agent_prefix(names, workspace, prompt_file, memory, cpus, interactive=True) + [
         "-e", "ANTHROPIC_BASE_URL=http://egress:18888",
         "-e", client_env,
         "-e", "HOME=/home/bench",
@@ -331,6 +341,27 @@ def _resolve_agent_image(agent_image, env):
     return agent_image.replace(_CASE_PLACEHOLDER, case_id.lower())
 
 
+def _opencode_preflight(args, workspace, prompt_path, auth_style):
+    """Check OpenCode options before generating a prompt or starting Docker."""
+    if args.max_turns is not None or args.client_auth is not None:
+        raise UsageError("--max-turns and --client-auth are Claude Code options")
+    if auth_style not in AUTH_STYLES:
+        raise UsageError("invalid --auth-style")
+    for image in (args.agent_image, args.egress_image):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*", image):
+            raise UsageError("invalid image reference")
+    for path in (workspace, str(prompt_path), args.key_file, str(_egress_src())):
+        if not os.path.isabs(path) or re.search(r'[,"\x00-\x1f\x7f]', path):
+            raise UsageError("bind paths must be absolute and safe for --mount")
+    if (not re.fullmatch(r"[1-9][0-9]*[bBkKmMgG]?", args.memory)
+            or not re.fullmatch(r"(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)", args.cpus)):
+        raise UsageError("invalid --memory or --cpus")
+    try:
+        return parse_endpoint(args.endpoint)
+    except (UsageError, ValueError):
+        raise UsageError("--endpoint must be a fixed HTTP(S) origin") from None
+
+
 def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sys.stdout):
     """Read ``BENCH_*``, build the network, run the egress gateway and agent,
     capture the transcript, write the usage file, tear everything down, restore
@@ -357,13 +388,25 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     # Build every argv before any file write or docker call: a bad argument is
     # a UsageError (exit 2), not a failure swallowed below (exit 3) after the
     # network already exists.
+    client = getattr(args, "client", "claude-code")
+    auth_style = args.auth_style or ("bearer" if client == "opencode" else "both")
+    if client == "opencode":
+        upstream = _opencode_preflight(args, workspace, prompt_path, auth_style)
+        try:
+            flags, command = opencode.client_args(args.model, args.variant, args.api_path, EGRESS_PORT)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
+        agent_command = _agent_prefix(names_obj, workspace, str(prompt_path), args.memory,
+                                      args.cpus, interactive=False)
+        agent_command.extend([*flags, args.agent_image, *command])
+    else:
+        upstream = parse_endpoint(args.endpoint)
+        agent_command = agent_argv(
+            names_obj, args.agent_image, workspace, str(prompt_path),
+            args.model, args.max_turns, args.memory, args.cpus,
+            getattr(args, "client_auth", None) or "api-key")
     egress_command = egress_argv(
-        names_obj, args.egress_image, _egress_src(), args.key_file,
-        parse_endpoint(args.endpoint), args.auth_style)
-    agent_command = agent_argv(
-        names_obj, args.agent_image, workspace, str(prompt_path),
-        args.model, args.max_turns, args.memory, args.cpus,
-        getattr(args, "client_auth", "api-key"))
+        names_obj, args.egress_image, _egress_src(), args.key_file, upstream, auth_style)
     write_prompt(task_file, rules_text(editable_paths, wall_seconds, tool_calls), str(prompt_path))
 
     state = {"proc": None}
@@ -400,19 +443,20 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         finally:
             for command in teardown_argvs(names_obj):
                 _docker(docker, command, 60)
-        _write_usage(usage_file, transcript)
+        _write_usage(usage_file, transcript, client)
         return code
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
 
 
-def _write_usage(usage_file, transcript):
+def _write_usage(usage_file, transcript, client="claude-code"):
     """Atomically write the usage document: ``parse_transcript`` plus metadata."""
-    doc = parse_transcript(transcript)
+    parser = opencode.parse_transcript if client == "opencode" else parse_transcript
+    doc = parser(transcript)
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript"
-    doc["client"] = "claude-code"
+    doc["client"] = client
     directory = os.path.dirname(usage_file) or "."
     os.makedirs(directory, exist_ok=True)
     tmp = usage_file + ".tmp"
@@ -436,9 +480,13 @@ def main(argv=None):
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--key-file", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--max-turns", type=int, required=True)
-    parser.add_argument("--auth-style", choices=AUTH_STYLES, default="both")
-    parser.add_argument("--client-auth", choices=CLIENT_AUTHS, default="api-key",
+    parser.add_argument("--client", choices=("claude-code", "opencode"), default="claude-code")
+    parser.add_argument("--max-turns", type=int, help="Required for Claude Code")
+    parser.add_argument("--variant", help="OpenCode model variant")
+    parser.add_argument("--api-path", help="OpenCode API base path (default: /v1)")
+    parser.add_argument("--auth-style", choices=AUTH_STYLES,
+                        help="Defaults to both for Claude Code and bearer for OpenCode")
+    parser.add_argument("--client-auth", choices=CLIENT_AUTHS,
                         help="Agent client auth mode. For 'oauth' the agent container gets a "
                              "dummy OAuth token; also pass --auth-style bearer so the egress "
                              "serves bearer auth.")
@@ -446,6 +494,15 @@ def main(argv=None):
     parser.add_argument("--cpus", default="4")
     try:
         args = parser.parse_args(argv)
+        if args.client == "claude-code":
+            if args.max_turns is None:
+                parser.error("--max-turns is required for Claude Code")
+            if args.variant is not None or args.api_path is not None:
+                parser.error("--variant and --api-path require OpenCode")
+            args.client_auth = args.client_auth or "api-key"
+            args.auth_style = args.auth_style or "both"
+        elif args.api_path is None:
+            args.api_path = "/v1"
         return run_sandbox(args, os.environ)
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
