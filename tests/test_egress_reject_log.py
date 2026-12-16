@@ -237,6 +237,31 @@ class UpstreamFailureLogTests(HandlerCase):
         self.assert_no_secret(out, err)
 
 
+class LogOrderTests(HandlerCase):
+    def test_reject_line_is_written_before_the_response_is_sent(self):
+        # A client that has read the 400/502 can rely on the line already being on stderr.
+        cases = {
+            "400": (REJECTED["TRACE method"][0], None),
+            "502": (good_head(), mock.Mock(side_effect=OSError("down"))),
+        }
+        for name, (raw, connect) in cases.items():
+            with self.subTest(name):
+                client, far = self.sockets()
+                far.sendall(raw)
+                err = io.StringIO()
+                seen = []
+                respond = egress._respond
+
+                def spy(sock, body):
+                    seen.append(err.getvalue())
+                    respond(sock, body)
+
+                with mock.patch.object(egress, "_respond", spy):
+                    self.run_handler(client, connect=connect, stderr=err)
+                self.assertEqual(len(seen), 1)
+                self.assertRegex(seen[0], LINE_RE)
+
+
 class SuccessLogTests(HandlerCase):
     def relay_once(self, prefix="http"):
         client, far = self.sockets()
