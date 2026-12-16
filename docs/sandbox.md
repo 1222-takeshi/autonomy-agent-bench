@@ -1,7 +1,7 @@
 # agent の隔離実行
 
 `bench/sandbox.py` は、[runner](runner.md) から agent として起動される launcher。
-実モデル（Claude Code のクライアント）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
+実モデルのクライアント（Claude Code または OpenCode）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
 `bench/egress.py` はその唯一の出口になる中継で、別の container で動く。
 
 ```text
@@ -15,6 +15,8 @@ host ─ bench.run ─ bench.sandbox
 ```
 
 ## 使い方
+
+以下は Claude Code の設定。ホスト型モデルと llama.cpp を使う OpenCode の設定は [OpenCode の隔離実行](opencode.md) を参照。
 
 agent 定義の `argv` を launcher にする。
 
@@ -68,9 +70,9 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json` は、agent の container の stdout（Claude Code の stream-json）を host 側で受け取って作る。
+`usage.json` は、agent の container の stdout を host 側で受け取って作る。
 container の中のファイルからは書き換えられない。
-tool 回数は transcript の `tool_use` を数え、tokens は最後の `result` 行の `usage` を使う。
+Claude Code の tool 回数は stream-json の `tool_use` を数え、tokens は最後の `result` 行の `usage` を使う。OpenCode は NDJSON を使う。
 
 ## 残る限界
 
