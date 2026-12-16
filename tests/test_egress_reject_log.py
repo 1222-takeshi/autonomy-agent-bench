@@ -122,9 +122,8 @@ class HandlerCase(unittest.TestCase):
         return drain(far), out, err, port, connect
 
     def assert_one_reject(self, err, port, reason, prefix="http"):
+        # whole-string equality: exactly one line, nothing but prefix, port, REJECT and the code
         self.assertEqual(err, "%s %d REJECT %s\n" % (prefix, port, reason))
-        self.assertRegex(err, LINE_RE)
-        self.assertEqual(err.count("\n"), 1)
 
     def assert_no_secret(self, *texts):
         for text in texts:
@@ -143,7 +142,7 @@ class RejectedRequestLogTests(HandlerCase):
                 connect.assert_not_called()
                 self.assert_one_reject(err, port, reason)
                 self.assertEqual(out, "")
-                self.assert_no_secret(response, out, err)
+                self.assert_no_secret(out, err)
 
     def test_https_route_uses_its_own_prefix(self):
         response, _, err, port, _ = self.reject(REJECTED["TRACE method"][0], log_prefix="https")
@@ -160,14 +159,29 @@ class RejectedRequestLogTests(HandlerCase):
                 self.assertEqual(response, egress.BAD_REQUEST)
                 connect.assert_not_called()
                 self.assert_one_reject(err, port, "head_too_large")
-                self.assert_no_secret(response, out, err)
+                self.assert_no_secret(out, err)
 
     def test_peer_that_closes_after_some_bytes_is_logged_as_connection_closed(self):
         response, out, err, port, connect = self.reject(b"GET /v1/models?" + QUERY.encode() + b" HT")
         self.assertEqual(response, egress.BAD_REQUEST)
         connect.assert_not_called()
         self.assert_one_reject(err, port, "connection_closed")
-        self.assert_no_secret(response, out, err)
+        self.assert_no_secret(out, err)
+
+    def test_peer_that_sends_exactly_one_byte_is_logged_as_connection_closed(self):
+        # The boundary between a probe (0 bytes) and an attempt (1 or more).
+        response, out, err, port, connect = self.reject(b"G")
+        self.assertEqual(response, egress.BAD_REQUEST)
+        connect.assert_not_called()
+        self.assert_one_reject(err, port, "connection_closed")
+
+    def test_peer_that_stalls_after_one_byte_is_logged_as_connection_closed(self):
+        client, far = self.sockets()
+        port = client.getsockname()[1]
+        client.settimeout(0.3)
+        far.sendall(b"G")
+        out, err, _ = self.run_handler(client)
+        self.assert_one_reject(err, port, "connection_closed")
 
     def test_peer_that_stalls_after_some_bytes_is_logged_as_connection_closed(self):
         client, far = self.sockets()
@@ -224,17 +238,47 @@ class UpstreamFailureLogTests(HandlerCase):
                     self.assert_no_secret(out, err)
 
     def test_upstream_send_failure_is_logged_without_a_response(self):
-        client, far = self.sockets()
-        port = client.getsockname()[1]
-        far.sendall(good_head())
-        upstream = mock.Mock()
-        upstream.sendall.side_effect = OSError("broken pipe " + KEY)
-        out, err, _ = self.run_handler(client, connect=mock.Mock(return_value=upstream))
-        self.assertEqual(drain(far), b"")
-        self.assertEqual(client.fileno(), -1)
-        upstream.close.assert_called_once_with()
-        self.assert_one_reject(err, port, "upstream_send_failed")
-        self.assert_no_secret(out, err)
+        for prefix in ("http", "https"):
+            with self.subTest(prefix):
+                client, far = self.sockets()
+                port = client.getsockname()[1]
+                far.sendall(good_head())
+                upstream = mock.Mock()
+                upstream.sendall.side_effect = OSError("broken pipe " + KEY)
+                out, err, _ = self.run_handler(client, connect=mock.Mock(return_value=upstream),
+                                               log_prefix=prefix)
+                self.assertEqual(drain(far), b"")
+                self.assertEqual(client.fileno(), -1)
+                upstream.close.assert_called_once_with()
+                self.assert_one_reject(err, port, "upstream_send_failed", prefix=prefix)
+                self.assert_no_secret(out, err)
+
+
+class NamelessSocket(socket.socket):
+    """A real socket whose getsockname() fails, as on a peer that is already gone."""
+
+    def __init__(self, sock):
+        super().__init__(fileno=sock.detach())
+
+    def getsockname(self):
+        raise OSError("injected getsockname failure")
+
+
+class ListenPortFallbackTests(HandlerCase):
+    def test_reject_line_uses_port_zero_when_getsockname_fails(self):
+        for name, raw, connect, expected in (
+            ("400", REJECTED["TRACE method"][0], None, egress.BAD_REQUEST),
+            ("502", good_head(), mock.Mock(side_effect=OSError("down")), egress.BAD_GATEWAY),
+        ):
+            with self.subTest(name):
+                near, far = tcp_pair()
+                self.addCleanup(far.close)
+                client = NamelessSocket(near)
+                self.addCleanup(lambda sock=client: socket.socket.close(sock))
+                far.sendall(raw)
+                _, err, _ = self.run_handler(client, connect=connect)
+                self.assertEqual(drain(far), expected)
+                self.assert_one_reject(err, 0, "method_not_allowed" if name == "400" else "bad_gateway")
 
 
 class LogOrderTests(HandlerCase):
@@ -260,6 +304,25 @@ class LogOrderTests(HandlerCase):
                     self.run_handler(client, connect=connect, stderr=err)
                 self.assertEqual(len(seen), 1)
                 self.assertRegex(seen[0], LINE_RE)
+
+    def test_send_failure_line_is_written_before_either_socket_is_closed(self):
+        client, far = self.sockets()
+        far.sendall(good_head())
+        upstream = mock.Mock()
+        upstream.sendall.side_effect = OSError("broken pipe")
+        err = io.StringIO()
+        seen = []
+        close = egress._safe_close
+
+        def spy(sock):
+            seen.append(err.getvalue())
+            close(sock)
+
+        with mock.patch.object(egress, "_safe_close", spy):
+            self.run_handler(client, connect=mock.Mock(return_value=upstream), stderr=err)
+        self.assertEqual(len(seen), 2)  # the upstream socket, then the client
+        for line in seen:
+            self.assertRegex(line, LINE_RE)
 
 
 class SuccessLogTests(HandlerCase):
