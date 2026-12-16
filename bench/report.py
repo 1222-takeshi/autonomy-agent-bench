@@ -23,6 +23,15 @@ HEADER = (
     "| pass rate | median min | median out tokens | median in tokens | median tools |\n"
     "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
 )
+# float(n) and n / d round to nearest and raise OverflowError once the result
+# reaches this halfway point above the largest float; json.loads accepts ints
+# of any size.
+_FLOAT_OVERFLOW = 2 ** 1024 - 2 ** 970
+
+
+def _fits_float(number, divisor=1):
+    """True when ``float(number)`` or ``number / divisor`` cannot overflow."""
+    return number < _FLOAT_OVERFLOW * divisor
 
 
 def median(values):
@@ -136,7 +145,8 @@ def summarize(runs):
     ``infra_error`` and incomplete runs are counted and shown, but excluded from
     ``scored`` and from the medians. A duration that is not finite or is negative,
     and a negative usage count, are ignored (``json.loads`` accepts NaN and
-    Infinity); the run itself is still counted.
+    Infinity), as is an integer too large for a float; the run itself is still
+    counted.
     """
     grouped = {}
     for run in runs:
@@ -162,7 +172,8 @@ def summarize(runs):
         for run in scored:
             seconds = run["record"].get("duration_seconds")
             if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) \
-                    and (isinstance(seconds, int) or math.isfinite(seconds)) and seconds >= 0:
+                    and (isinstance(seconds, int) or math.isfinite(seconds)) and seconds >= 0 \
+                    and _fits_float(seconds, 60):
                 durations.append(seconds / 60)
         median_minutes = round(median(durations), 1) if durations else None
 
@@ -173,7 +184,8 @@ def summarize(runs):
                 if not isinstance(usage, dict):
                     continue
                 value = usage.get(field)
-                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0 \
+                        and _fits_float(value):
                     values.append(value)
             value = median(values)
             return round(value) if value is not None else None
