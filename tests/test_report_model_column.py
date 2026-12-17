@@ -2,7 +2,8 @@
 
 A non-str model is reported as None, and the first complete run of a
 (case, agent) group supplies the model. Runs are synthetic dicts shaped like
-load_runs output, so no files are involved.
+load_runs output (an incomplete run has status None and a note), so no files
+are involved.
 """
 
 import unittest
@@ -12,8 +13,9 @@ import bench.report as report
 
 def run(model, complete=True, run_id="r"):
     return {
-        "case_id": "c", "agent": "a", "run_id": run_id, "status": "pass",
-        "complete": complete, "note": "",
+        "case_id": "c", "agent": "a", "run_id": run_id,
+        "status": "pass" if complete else None, "complete": complete,
+        "note": "" if complete else "unknown status",
         "record": {"agent": {"name": "a", "info": {"model": model}},
                    "duration_seconds": 60},
     }
