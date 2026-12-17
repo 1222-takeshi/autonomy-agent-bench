@@ -42,7 +42,7 @@ SCRIPT = ('exec claude -p "$(cat /run/task/PROMPT.md)" --model "$0" --output-for
 TOOL = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
 TEARDOWN = [["docker", "rm", "-f", "aab-agent-r1"], ["docker", "rm", "-f", "aab-egress-r1"],
             ["docker", "network", "rm", "aab-net-r1"]]
-EMPTY = {"output_tokens": None, "input_tokens": None, "tool_calls": 0, "num_turns": None,
+EMPTY = {"output_tokens": None, "input_tokens": None, "cache_read_input_tokens": None, "tool_calls": 0, "num_turns": None,
          "result_subtype": None, "is_error": None, "transcript_lines": 0}
 
 
@@ -154,6 +154,9 @@ class PureFunctionTests(unittest.TestCase):
             "--mount", "type=bind,source=/srv/ws,target=/work",
             "--mount", "type=bind,source=/srv/run/prompt.md,target=/run/task/PROMPT.md,readonly",
             "-w", "/work",
+            "-e", "HTTP_PROXY=", "-e", "http_proxy=", "-e", "HTTPS_PROXY=", "-e", "https_proxy=",
+            "-e", "FTP_PROXY=", "-e", "ftp_proxy=", "-e", "NO_PROXY=", "-e", "no_proxy=",
+            "-e", "ALL_PROXY=", "-e", "all_proxy=",
             "-e", "ANTHROPIC_BASE_URL=http://egress:18888", "-e", "ANTHROPIC_API_KEY=" + DUMMY_KEY,
             "-e", "HOME=/home/bench", "-e", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16384", "-e", "API_TIMEOUT_MS=900000",
             "agent:img", "bash", "-c", SCRIPT, "m-1", "200", TOOLS, "WebFetch", "WebSearch"])
@@ -236,7 +239,7 @@ class ParseTranscriptTests(unittest.TestCase):
             result(),
         ]
         parsed = sandbox.parse_transcript(iter(lines))
-        self.assertEqual(parsed, {"output_tokens": 50, "input_tokens": 100, "tool_calls": 3, "num_turns": 3,
+        self.assertEqual(parsed, {"output_tokens": 50, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 3, "num_turns": 3,
                                   "result_subtype": "success", "is_error": False, "transcript_lines": 5})
 
     def test_malformed_assistant_messages_are_not_counted_and_do_not_raise(self):
@@ -556,7 +559,7 @@ class RunSandboxTests(RunSandboxCase):
         lines = [line({"type": "system"}), assistant(TOOL, TOOL), "noise\n", result()]
         self.assertEqual(self.run_it(lines), 0)
         self.assertEqual(self.usage_doc(), {
-            "output_tokens": 50, "input_tokens": 100, "tool_calls": 2, "num_turns": 3, "result_subtype": "success",
+            "output_tokens": 50, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 2, "num_turns": 3, "result_subtype": "success",
             "is_error": False, "transcript_lines": 3, "schema_version": 1, "source": "transcript",
             "client": "claude-code"})
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])

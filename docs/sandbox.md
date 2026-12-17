@@ -1,7 +1,7 @@
 # agent の隔離実行
 
 `bench/sandbox.py` は、[runner](runner.md) から agent として起動される launcher。
-実モデル（Claude Code のクライアント）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
+実モデルのクライアント（Claude Code または Codex CLI）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
 `bench/egress.py` はその唯一の出口になる中継で、別の container で動く。
 
 ```text
@@ -23,7 +23,7 @@ agent 定義の `argv` を launcher にする。
  "argv": ["python3", "<repo>/bench/sandbox.py",
           "--agent-image", "aab/agent-claude:{case}", "--egress-image", "<採点 image のタグ>",
           "--endpoint", "http://<endpoint-host>:<port>", "--key-file", "<key file（権限 600）>",
-          "--model", "<model id>", "--max-turns", "200"],
+          "--model", "<model id>", "--max-requests", "200"],
  "info": {"model": "<model id>", "client": "claude-code <版>"}}
 ```
 
@@ -33,6 +33,25 @@ agent 定義の `argv` を launcher にする。
   - Node と Claude Code の版を固定し、Node の tarball は SHA256 で検証する。
 - ビルドの前に、`BASE_IMAGE` に渡すタグが catalog の image ID を指すことを確かめる。
 
+### Codex CLI
+
+`--client codex` を指定する。省略時は従来どおり `claude-code` で実行する。
+
+```json
+{"name": "codex-sol",
+ "argv": ["python3", "<repo>/bench/sandbox.py", "--client", "codex",
+          "--agent-image", "aab/agent-codex:{case}", "--egress-image", "<採点 image のタグ>",
+          "--endpoint", "https://api.openai.com", "--auth-style", "bearer",
+          "--client-auth", "oauth", "--key-file", "<専用の非公開ディレクトリ>/access-token",
+          "--model", "gpt-6.2-sol", "--reasoning-effort", "xhigh", "--max-requests", "200"]}
+```
+
+各ケースの catalog 固定採点 image を `BASE_IMAGE` に指定して [Codex 用 Dockerfile](../cases/env/agent-codex/Dockerfile) をビルドする。公式 Linux x86-64 CLI 0.174.0 の tarball は SHA-256 で検証する。実行前にローカルの image ID を解決し、ネットワークなしで `--version` を確認する。再現用に実行 image の tar も非公開で保管する。クライアント間の比較では Codex 用 Dockerfile の `BASE_IMAGE` に同じケースの Claude Code 用 image を指定して両 CLI 入りの image を作り、両構成でその同一 image ID を使う。採点用の CPU・メモリ・入力・image は catalog に合わせる。
+
+Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` だけを中継する。ヘッダーを組み直し、`store: false` を指定する。認証先からのリダイレクトやエラー本文は中継しない。
+
+`--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。
+
 ### endpoint と認証の組み合わせ
 
 | 受験するモデル | `--endpoint` | `--auth-style` | `--client-auth` | `--key-file` の中身 |
@@ -40,11 +59,22 @@ agent 定義の `argv` を launcher にする。
 | Spark のローカルモデル（vLLM のゲート） | `http://<endpoint-host>:<port>` | `both`（既定） | `api-key`（既定） | ゲートの key |
 | Anthropic API（API key） | `https://api.anthropic.com` | `x-api-key` | `api-key` | API key |
 | Anthropic（サブスクリプション） | `https://api.anthropic.com` | `bearer` | `oauth` | `claude setup-token` で発行したトークン |
+| Codex（ChatGPT プラン） | `https://api.openai.com` | `bearer` | `oauth` | ベンチ専用 OAuth 登録の access token |
+| Codex（OpenAI API） | `https://api.openai.com` | `bearer` | `api-key` | 承認済みの API key |
 
 - `https` の endpoint では、egress が TLS で接続する。証明書とホスト名は image の CA で検証する。
 - agent の container が持つ認証情報は、どの組み合わせでもダミーの値だけ。
   - `api-key` では `ANTHROPIC_API_KEY`、`oauth` では `CLAUDE_CODE_OAUTH_TOKEN` にダミーを入れる。
   - egress が、受け取った `Authorization` と `x-api-key` を捨て、`--auth-style` の形で本物を差し込む。
+
+#### ChatGPT プランのトークン準備
+
+1. 承認済みのベンチ専用 OAuth クライアントで [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) を実行し、対象ワークスペースのプラン利用許可と `chatgpt.tokens.use.direct` スコープを確認する。
+2. egress の UID 1000 が読める専用ディレクトリ（`0700`）に、アクセストークン単体を `access-token`（`0600`）として用意する。このディレクトリにはegress に渡す access token ファイルだけを置き、候補の workspace とリポジトリの外に保管する。標準 CLI の認証キャッシュ `auth.json`、ID token、refresh token は承認済み OAuth クライアント側で管理する。
+3. アクセストークンは有効期限の前に OAuth クライアント側で[更新](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#refreshing-tokens)し、同じディレクトリ内で `access-token` を原子的に差し替える。egress は読み取り専用でディレクトリをマウントし、リクエストごとに最新のトークンを読む。候補の実行中もこの手順で更新できる。
+4. 本計測の前に承認済みアカウントでモデルの利用権限と隔離経路を確認する。ChatGPT プランの対象はアカウント・ワークスペースに依存する。API key を使う場合は `--client-auth api-key` とし、単体の `0600` のファイルを指定する。API 課金とモデル権限は別途確認する。
+
+[OpenAI の Responses 利用手順](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)では、プラン用 OAuth トークンの送信先に公開 API を指定する。標準 CLI の ChatGPT backend とその `auth.json` はこの経路で使わない。
 
 ## 隔離の内容
 
@@ -52,8 +82,8 @@ agent 定義の `argv` を launcher にする。
 |---|---|
 | 通信 | agent は `--internal` のネットワークだけに属する。名前解決もインターネットも Tailscale も届かない。出口は `egress:18888` だけで、その先は `--endpoint` の 1 か所に固定 |
 | key | 本物の key は egress の container だけが読み取り専用で持つ。agent はダミーの key を送り、egress が差し替える。ログにも agent にも key は出ない |
-| 中継の制限 | origin-form の HTTP/1.x だけを通す。1 接続 1 リクエストで、`TRACE`・`CONNECT` などは拒否する。同時接続は 64 まで |
-| ファイル | agent に mount するのは workspace（`/work`）と、読み取り専用のプロンプトだけ。host のホーム、非公開の cache、他の run は見えない |
+| 中継の制限 | origin-form の HTTP/1.x だけを通す。1 接続 1 リクエストで、`TRACE`・`CONNECT` などは拒否する。同時接続は共通のリクエスト予算を適用する経路では 4 まで。従来の Claude Code 経路は 64 まで |
+| ファイル | agent に mount するのは workspace（`/work`）と、読み取り専用のプロンプトだけ。host のホーム、非公開の cache、他の run は見えない。Docker CLI が設定からコンテナへ自動注入するプロキシ環境変数は空に固定 |
 | 権限 | uid 1000、`--cap-drop ALL`、`no-new-privileges`、pids・メモリ・CPU に上限を設ける。`/tmp` と `/home/bench` は tmpfs |
 | ツール | `WebFetch`・`WebSearch` は無効にする（上流の修正は公開されている）。MCP は読まない |
 | 片付け | agent・egress・ネットワークは、正常終了でも失敗でも SIGTERM でも消す |
@@ -68,12 +98,14 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json` は、agent の container の stdout（Claude Code の stream-json）を host 側で受け取って作る。
+`usage.json` は候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）から host 側で作る。
 container の中のファイルからは書き換えられない。
-tool 回数は transcript の `tool_use` を数え、tokens は最後の `result` 行の `usage` を使う。
+- Claude Code は `tool_use` を数え、最後の `result.usage.cache_read_input_tokens` を転記する。
+- Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
+- Codex の tool 回数は、完了した Responses の function/custom 呼び出しを ID ごとに数える。egress はレスポンスごとの件数とキャッシュ読取数だけを `usage.json` の `egress_responses` に残す。Code Mode 内部で実行する個別のシェル操作とは異なる。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
 
 ## 残る限界
 
 - **tokens は申告値。** tokens はクライアントが報告する値で、モデルの endpoint 側では測っていない。
-- **endpoint は信頼が前提。** egress は応答をそのまま返す。endpoint はリクエストのヘッダーを応答に含めないもの（自前の vLLM のゲート）を前提にする。
+- **endpoint は信頼が前提。** Claude Code の中継は上流応答をそのまま返し、Codex の中継は固定の OpenAI Responses からの成功 SSE を返す。いずれも認証ヘッダーを応答に含めない上流を前提とする。
 - **採点の限界は残る。** agent はビルドとテストを `/work` で自由に実行できる。採点は bundle を展開し直した workspace で別に行うため、`/work` の生成物は採点に入らない。採点器そのものの限界は [verify.md](verify.md#限界) を参照。

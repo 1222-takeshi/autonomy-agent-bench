@@ -369,6 +369,11 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
     case = ctx["case"]
     agent = ctx["agent"]
     limits = case["limits"]
+    agent_record = {"name": agent["name"], "argv": agent["argv"],
+                    "info": agent.get("info", {}),
+                    "env_keys": sorted(agent.get("env", {}).keys())}
+    if ctx.get("sandbox") is not None:
+        agent_record["sandbox"] = ctx["sandbox"]
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": ctx["run_id"],
@@ -385,9 +390,7 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
         "limits": {"wall_seconds": limits["wall_seconds"],
                    "output_tokens": limits["output_tokens"],
                    "tool_calls": limits["tool_calls"]},
-        "agent": {"name": agent["name"], "argv": agent["argv"],
-                  "info": agent.get("info", {}),
-                  "env_keys": sorted(agent.get("env", {}).keys())},
+        "agent": agent_record,
         "agent_result": agent_result,
         "usage": usage,
         "usage_note": usage_note,
@@ -458,6 +461,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_WORKSPACE": str(workspace_dir),
         "BENCH_TASK_FILE": str(workspace_dir / "TASK.md"),
         "BENCH_USAGE_FILE": str(run_dir / "usage.json"),
+        "BENCH_SANDBOX_FILE": str(run_dir / "sandbox.json"),
         "BENCH_IMAGE": ctx["image"],
         "BENCH_PACKAGE": ctx["package"],
         "BENCH_EDITABLE_PATHS": json.dumps(case["editable_paths"]),
@@ -471,6 +475,15 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         run_dir / "agent.stdout", run_dir / "agent.stderr",
         limits["wall_seconds"], args.kill_grace)
 
+    ctx["sandbox"], _ = read_usage(run_dir / "sandbox.json")
+    if ctx["sandbox"] is not None:
+        ctx["sandbox"]["runner_limits"] = {"verify_timeout_seconds": args.verify_timeout,
+                                          "agent_kill_grace_seconds": args.kill_grace}
+    if ctx["sandbox"] is not None and isinstance(ctx["sandbox"].get("files_sha256"), dict):
+        for filename in ("agent.stdout", "agent.stderr", "usage.json"):
+            path = run_dir / filename
+            if path.is_file() and not path.is_symlink():
+                ctx["sandbox"]["files_sha256"][filename] = workspace.sha256_file(path)
     usage, usage_note = read_usage(run_dir / "usage.json")
     exceeded = budget_exceeded(usage, limits)
     after = workspace.snapshot(workspace_dir)

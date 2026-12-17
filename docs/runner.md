@@ -80,13 +80,15 @@ agent 定義の例:
   grading/     bundle + 許可された変更（採点に使ったもの）
   agent.stdout  agent.stderr  usage.json
   changes.patch  verify.json  run.json
+  prompt.md  sandbox.json  sandbox/   隔離ランチャーを使った場合
 ```
 
 `run.json` には次のものを残す。
 
 - ケース・catalog・bundle・採点テストの hash。
 - image、予算、agent の名前・argv・`info`。
-- 終了状況、使用量、変更、違反。
+- 隔離実行では `agent.sandbox` にクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、実行引数・上限（採点 timeout と候補終了の猶予を含む）、ファイルの SHA-256 を記録する。元の launcher・adapter・egress・Dockerfile は `sandbox/` に保存する。
+- 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 採点の要約と `verify.json` の hash。
 - 時刻、Python の版。
 
@@ -98,9 +100,10 @@ argv にはローカルのパスが入りうるため、`run.json` をそのま�
 python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--format md|json] [--out FILE]
 ```
 
-`run.json` をケースと agent ごとに集計し、表にする。
+`run.json` をケース・agent 名・クライアント名と版で集計し、表にする。実行設定ごとに一意の agent 名を指定する。
 
-- 表の列: 回数、状態ごとの件数、合格率、所要時間・出力 tokens・入力 tokens・tool 回数の中央値。
+- 表にはクライアントの専用列と、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。
+- キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。入力 tokens はクライアントの報告値を写す。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 比較表への掲載には、全試行の実測値と [AGENTS.md](../AGENTS.md) の条件を個別に確認する。
 - `infra_error` と未完了（`run.json` がない、壊れている）の run は件数に出すが、採点と中央値には含めない（[protocol.md](protocol.md)）。
 - 出力するのは集計値だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。

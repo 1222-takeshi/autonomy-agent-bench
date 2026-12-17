@@ -1,0 +1,261 @@
+import hashlib
+import io
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from bench import egress, report, sandbox
+
+
+class CodexAdapterTest(unittest.TestCase):
+    def test_candidate_command_uses_dummy_and_local_responses_provider(self):
+        argv = sandbox.agent_argv(
+            sandbox.names("run"), "candidate", "/work-host", "/prompt-host",
+            "model", 200, client="codex", reasoning_effort="xhigh")
+        self.assertIn("AAB_CODEX_TOKEN=" + sandbox.DUMMY_KEY, argv)
+        self.assertIn('model_providers.bench.base_url="http://egress:18888/v1"', argv)
+        self.assertIn('model_reasoning_effort="xhigh"', argv)
+        self.assertEqual(argv[-3:], ["--model", "model", "-"])
+        self.assertEqual(argv[argv.index("--user") + 1], "1000:1000")
+        self.assertNotIn("--privileged", argv)
+        self.assertIn('agents.enabled=false', argv)
+        self.assertIn("https_proxy=", argv)
+        self.assertIn("HTTPS_PROXY=", argv)
+
+    def test_codex_usage_uses_terminal_event(self):
+        events = [
+            {"type": "item.started", "item": {"id": "a", "type": "command_execution"}},
+            {"type": "item.completed", "item": {"id": "a", "type": "command_execution"}},
+            {"type": "item.completed", "item": {"id": "b", "type": "file_change"}},
+            {"type": "item.completed", "item": {"id": "c", "type": "agent_message"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 20, "output_tokens": 10,
+                                                "cached_input_tokens": 0}},
+        ]
+        parsed = sandbox.parse_transcript(map(json.dumps, events), client="codex")
+        self.assertEqual(parsed, dict(input_tokens=20, output_tokens=10, cache_read_input_tokens=0,
+                                      tool_calls=None, num_turns=1, result_subtype="success",
+                                      is_error=False, transcript_lines=5))
+        events.append({"type": "turn.failed", "error": {"message": "mock"}})
+        parsed = sandbox.parse_transcript(map(json.dumps, events), client="codex")
+        self.assertIsNone(parsed["cache_read_input_tokens"])
+
+        self.assertTrue(parsed["is_error"])
+
+    def test_codex_does_not_publish_the_cli_all_zero_default_as_observed_usage(self):
+        out = ['{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0,"cached_input_tokens":0}}']
+        parsed = sandbox.parse_transcript(out, client="codex")
+        self.assertIsNone(parsed["cache_read_input_tokens"])
+
+    def test_claude_cache_uses_last_result_and_preserves_missingness(self):
+        complete = '{"type":"result","usage":{"cache_read_input_tokens":19}}'
+        self.assertEqual(sandbox.parse_transcript([complete])["cache_read_input_tokens"], 19)
+        for invalid in ("true", "-1", '""', "null"):
+            with self.subTest(invalid=invalid):
+                tail = '{"type":"result","usage":{"cache_read_input_tokens":%s}}' % invalid
+                self.assertIsNone(sandbox.parse_transcript([complete, tail])["cache_read_input_tokens"])
+        self.assertIsNone(sandbox.parse_transcript([complete, '{"type":"result"}'])["cache_read_input_tokens"])
+
+    def test_run_records_pinned_images_and_keeps_rotating_credential_in_egress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key_dir = root / "credentials"
+            key_dir.mkdir(mode=0o700)
+            key = key_dir / "access-token"
+            key.write_text("unit-test-opaque")
+            key.chmod(0o600)
+            work = root / "workspace"
+            work.mkdir()
+            task = work / "TASK.md"
+            task.write_text("mock task")
+            args = SimpleNamespace(agent_image="agent:{case}", egress_image="egress:tag",
+                                   endpoint="https://api.openai.com", key_file=str(key),
+                                   auth_style="bearer", client_auth="oauth", client="codex",
+                                   model="model", reasoning_effort=None, max_turns=None, max_requests=200,
+                                   memory="8g", cpus="4")
+            env = {"BENCH_RUN_ID": "run", "BENCH_WORKSPACE": str(work),
+                   "BENCH_TASK_FILE": str(task), "BENCH_USAGE_FILE": str(root / "usage.json"),
+                   "BENCH_SANDBOX_FILE": str(root / "sandbox.json"),
+                   "BENCH_EDITABLE_PATHS": '["src"]', "BENCH_CASE_ID": "ALG-001",
+                   "BENCH_WALL_SECONDS": "3600", "BENCH_TOOL_CALLS": "200",
+                   "BENCH_OUTPUT_TOKENS": "128000"}
+            image_ids = {"agent:alg-001": "sha256:" + "a" * 64, "egress:tag": "sha256:" + "b" * 64}
+            calls = []
+
+            def docker(argv, **kwargs):
+                calls.append(argv)
+                if argv[1:3] == ["image", "inspect"]:
+                    out = json.dumps([{"Id": image_ids[argv[-1]], "RepoDigests": []}])
+                elif argv[-1] == "--version":
+                    out = "codex-cli 0.174.0\n"
+                else:
+                    out = "ready 18888\n"
+                return SimpleNamespace(returncode=0, stdout=out, stderr="responses metrics 0 0\n")
+
+            proc = Mock(stdout=['{"type":"turn.completed","usage":{"cached_input_tokens":0}}\n'])
+            proc.wait.return_value = 0
+            popen = Mock(return_value=proc)
+            self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 0)
+            candidate = popen.call_args.args[0]
+            self.assertIn(image_ids["agent:alg-001"], candidate)
+            self.assertNotIn(str(key_dir), " ".join(candidate))
+            self.assertNotIn("unit-test-opaque", " ".join(candidate))
+            egress = next(argv for argv in calls if "--network-alias" in argv)
+            self.assertIn(image_ids["egress:tag"], egress)
+            self.assertIn("type=bind,source=%s,target=/run/egress,readonly" % key_dir, egress)
+            saved = json.loads((root / "sandbox.json").read_text())
+            self.assertEqual((saved["client"], saved["client_version"], saved["model"]),
+                             ("codex", "0.174.0", "model"))
+            self.assertEqual(saved["agent_image"]["ref"], "agent:alg-001")
+            self.assertEqual(saved["limits"]["output_tokens"], 128000)
+            self.assertEqual(saved["limits"]["max_requests"], 200)
+            self.assertNotIn(str(key_dir), json.dumps(saved))
+            for path, checksum in saved["files_sha256"].items():
+                self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), checksum)
+            self.assertTrue(any(path.endswith("/sandbox.py") for path in saved["files_sha256"]))
+            self.assertTrue(any(path.endswith("/codex.py") for path in saved["files_sha256"]))
+            self.assertEqual(json.loads((root / "usage.json").read_text())["cache_read_input_tokens"], 0)
+
+    def test_codex_transcript_cache_value_requires_matching_egress_usage(self):
+        transcript = ['{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":12}}']
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = Path(tmp) / "usage.json"
+            for upstream_cache, expected in [(12, 12), (None, None), (0, None)]:
+                with self.subTest(upstream_cache=upstream_cache):
+                    metrics = [{"tool_calls": 3, "cache_read_input_tokens": upstream_cache}]
+                    sandbox._write_usage(usage, transcript, "codex", metrics)
+                    saved = json.loads(usage.read_text())
+                    self.assertEqual(saved["cache_read_input_tokens"], expected)
+                    self.assertEqual(saved["tool_calls"], 3)
+
+    def test_shared_request_limit_omits_the_native_claude_turn_limit(self):
+        args = sandbox.agent_argv(
+            sandbox.names("run"), "candidate", "/work-host", "/prompt-host",
+            "model", None, request_limit=200)
+        self.assertFalse(any("--max-turns" in arg for arg in args))
+        argv = sandbox.egress_argv(sandbox.names("run"), "egress", "/egress.py", "/key",
+                                   ("https", "api.anthropic.com", 443), request_limit=200)
+        self.assertIn("egress", argv)
+        self.assertEqual(argv[argv.index("--request-limit") + 1], "200")
+
+    def test_report_keeps_clients_separate_and_ignores_unmeasured_cache_values(self):
+        runs = []
+        for client, count in [("codex", 0), ("codex", None), ("claude-code", 8)]:
+            runs.append(dict(case_id="ALG-001", agent="same", complete=True, status="pass",
+                             record={"agent": {"sandbox": {"client": client, "model": "model"}},
+                                     "usage": {"cache_read_input_tokens": count}}))
+        rows = report.summarize(runs)
+        self.assertEqual([(row["client"], row["median_cache_read_input_tokens"]) for row in rows],
+                         [("claude-code", 8), ("codex", 0)])
+        self.assertIn("| client |", report.to_markdown(rows))
+
+
+class ResponsesEgressTest(unittest.TestCase):
+    def client(self, *, line="POST /v1/responses HTTP/1.1", extra="", **overrides):
+        body = {"model": "model", "stream": True, "input": [], "store": True}
+        body.update(overrides)
+        payload = json.dumps(body).encode()
+        head = (f"{line}\r\nContent-Length: {len(payload)}\r\n{extra}"
+                "Authorization: Bearer candidate-dummy\r\n"
+                "OpenAI-Organization: candidate-org\r\n\r\n")
+        client = Mock()
+        client.recv.return_value = head.encode("ascii") + payload
+        client.getsockname.return_value = ("egress", 18888)
+        return client
+
+    def test_only_fixed_model_and_text_with_local_tools_reach_upstream(self):
+        invalid = [
+            self.client(line="GET /v1/models HTTP/1.1"),
+            self.client(line="POST /v1/responses?x=1 HTTP/1.1"),
+            self.client(extra="Content-Length: 10\r\n"),
+            self.client(extra="Transfer-Encoding: chunked\r\n"),
+            self.client(model="different"),
+            self.client(tools=[{"type": "web_search"}]),
+            self.client(tools=[{"type": "namespace", "tools": [{"type": "mcp"}]}]),
+            self.client(input=[{"type": "item_reference", "id": "another-response"}]),
+            self.client(input=[{"type": "message", "content": [{"type": "input_file"}]}]),
+            self.client(input=[{"type": "function_call_output", "output": [{"type": "input_image"}]}]),
+            self.client(previous_response_id="another-response"),
+        ]
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536)
+        with patch.object(egress, "read_key") as credential, patch.object(egress, "_write_log"):
+            for client in invalid:
+                handler(client)
+                client.sendall.assert_called_once_with(egress.BAD_REQUEST)
+            credential.assert_not_called()
+
+    def test_reloads_rotated_bearer_rebuilds_request_and_respects_budget(self):
+        handler = egress._responses_handler("model", "unused", 2, 10, 65536)
+        clients = [self.client(tools=[{"type": "function"}]) for _ in range(3)]
+        with patch.object(egress, "read_key", side_effect=("mock-first", "mock-second", "mock-second")), \
+                patch.object(egress.http.client, "HTTPSConnection") as connect:
+            upstream = connect.return_value
+            reply = upstream.getresponse.return_value
+            reply.status = 200
+            reply.headers.get_content_type.return_value = "text/event-stream"
+            reply.read1.side_effect = [b"data: first\n\n", b"", b"data: second\n\n", b""]
+            for client in clients:
+                handler(client)
+        self.assertEqual(connect.call_count, 2)
+        for call, expected in zip(upstream.request.call_args_list, ("mock-first", "mock-second")):
+            self.assertEqual(call.args, ("POST", "/v1/responses"))
+            headers = call.kwargs["headers"]
+            self.assertEqual(headers["Authorization"], "Bearer " + expected)
+            self.assertNotIn("OpenAI-Organization", headers)
+            self.assertIs(json.loads(call.kwargs["body"])["store"], False)
+        self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
+        self.assertIn(b"429", clients[2].sendall.call_args.args[0])
+
+    def test_claude_upstream_attempt_uses_the_same_budget_gate(self):
+        client = Mock()
+        client.recv.return_value = b"POST /v1/messages HTTP/1.1\r\nHost: egress\r\n\r\n"
+        connect = Mock()
+        egress.handle_http(client, ("api.anthropic.com", 443), "mock", 10, 65536,
+                           connect=connect, budget=threading.Semaphore(0))
+        connect.assert_not_called()
+        client.sendall.assert_called_once_with(egress.BUDGET_EXHAUSTED)
+
+    def test_wire_metrics_deduplicate_finished_tool_events_and_preserve_cache_missingness(self):
+        tool = {"type": "custom_tool_call", "call_id": "call-one"}
+        events = [
+            {"type": "response.output_item.done", "item": tool},
+            {"type": "response.completed", "response": {"output": [tool], "usage": {"input_tokens": 20}}},
+        ]
+        with patch.object(egress, "_write_log") as log:
+            metrics = egress._ResponsesMetrics()
+            stream = b"".join(b"data: " + json.dumps(event).encode() + b"\r\n\r\n" for event in events)
+            for offset in range(0, len(stream), 7):
+                metrics.feed(stream[offset:offset + 7])
+            log.assert_called_once_with("responses metrics 1 missing\n")
+
+    def test_incomplete_wire_metrics_are_not_reported_as_a_partial_total(self):
+        with patch.object(egress, "_write_log") as log:
+            metrics = egress._ResponsesMetrics()
+            metrics.feed(b'data: {"type":"response.output_item.done","item":')
+            metrics.close()
+            metrics.close()
+            log.assert_called_once_with("responses metrics unavailable\n")
+        with patch.object(sandbox.subprocess, "run") as docker:
+            docker.return_value = SimpleNamespace(
+                returncode=0, stdout="ready 18888\n",
+                stderr="responses metrics 2 5\nresponses metrics unavailable\n")
+            self.assertEqual(sandbox._codex_metrics(docker, "egress"), [])
+
+    def test_upstream_error_bodies_never_reach_the_candidate(self):
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536)
+        client = self.client()
+        with patch.object(egress, "read_key", return_value="mock-bearer"), \
+                patch.object(egress.http.client, "HTTPSConnection") as connect, patch.object(egress, "_write_log"):
+            upstream = connect.return_value
+            reply = upstream.getresponse.return_value
+            reply.status = 401
+            reply.read1.return_value = b"mock-bearer"
+            handler(client)
+            upstream.close.assert_called_once()
+            reply.read1.assert_not_called()
+        client.sendall.assert_called_once()
+        self.assertIn(b"401", client.sendall.call_args.args[0])
+        self.assertNotIn(b"mock-bearer", client.sendall.call_args.args[0])

@@ -15,9 +15,9 @@ SECRET_ENV = "s3cr3t-env-value-xyz"  # public-check: allow token
 HOST_PATH = "/home/someuser/private/workdir"  # public-check: allow home-path
 NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.md)."
 HEADER = (
-    "| case | agent | model | runs | pass | task_fail | invalid | infra | incomplete "
-    "| pass rate | median min | median out tokens | median in tokens | median tools |\n"
-    "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    "| case | agent | client | model | runs | pass | task_fail | invalid | infra | incomplete "
+    "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools |\n"
+    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
 )
 
 
@@ -270,11 +270,11 @@ class SymlinkTests(ReportTestCase):
 
 
 def table_row(**overrides):
-    row = {"case_id": "A", "agent": "alpha", "model": "m1", "runs": 4, "pass": 2,
+    row = {"case_id": "A", "agent": "alpha", "client": "codex", "client_version": "0.174.0", "model": "m1", "runs": 4, "pass": 2,
            "task_fail": 1, "invalid_submission": 0, "infra_error": 1, "incomplete": 0,
            "scored": 3, "pass_rate": 2 / 3, "median_minutes": 11.5,
            "median_output_tokens": 12000, "median_input_tokens": 6000,
-           "median_tool_calls": 20}
+           "median_cache_read_input_tokens": 42, "median_tool_calls": 20}
     row.update(overrides)
     return row
 
@@ -283,15 +283,15 @@ class MarkdownTests(unittest.TestCase):
     def test_exact_text(self):
         rows = [
             table_row(),
-            table_row(case_id="B", agent="beta|x", model=None, runs=1, **{"pass": 0},
+            table_row(case_id="B", agent="beta|x", client=None, client_version=None, model=None, runs=1, **{"pass": 0},
                       task_fail=0, infra_error=1, scored=0, pass_rate=None,
                       median_minutes=None, median_output_tokens=None,
-                      median_input_tokens=None, median_tool_calls=None),
+                      median_input_tokens=None, median_cache_read_input_tokens=None, median_tool_calls=None),
         ]
         expected = (
             HEADER
-            + "| A | alpha | m1 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 20 |\n"
-            + "| B | beta\\|x | - | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - |\n"
+            + "| A | alpha | codex 0.174.0 | m1 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 42 | 20 |\n"
+            + "| B | beta\\|x | - | - | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - | - |\n"
             + "\n" + NOTES + "\n"
         )
         self.assertEqual(report.to_markdown(rows), expected)
@@ -308,7 +308,7 @@ class MarkdownTests(unittest.TestCase):
 
     def test_pipe_in_case_and_model_is_escaped(self):
         text = report.to_markdown([table_row(case_id="a|b", model="m|1")])
-        self.assertIn("| a\\|b | alpha | m\\|1 |", text)
+        self.assertIn("| a\\|b | alpha | codex 0.174.0 | m\\|1 |", text)
 
     def test_percentage_rounding(self):
         text = report.to_markdown([table_row(**{"pass": 1}, scored=3, pass_rate=1 / 3)])

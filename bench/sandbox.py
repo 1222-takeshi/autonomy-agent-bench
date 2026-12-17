@@ -15,15 +15,26 @@ import sys
 import time
 from pathlib import Path
 
+if __package__:
+    from . import codex
+else:
+    import codex
+
 
 SCHEMA_VERSION = 1
 RULES_VERSION = 1
 EGRESS_PORT = 18888
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
 DUMMY_OAUTH_TOKEN = "sk-ant-oat01-bench-dummy"  # public-check: allow token
+CLIENTS = ("claude-code", "codex")
+OPENAI_UPSTREAM = ("https", "api.openai.com", 443)
 CLIENT_AUTHS = ("api-key", "oauth")
 AGENT_TOOLS = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
 DENIED_TOOLS = ("WebFetch", "WebSearch")
+PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY")
+CLEAR_PROXY_ENV = tuple(
+    arg for name in PROXY_ENV for alias in (name, name.lower()) for arg in ("-e", alias + "=")
+)
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 AUTH_STYLES = ("both", "x-api-key", "bearer")
@@ -32,7 +43,8 @@ ENDPOINT_RE = re.compile(r"^(?P<scheme>http|https)://"
                          r"(?::(?P<port>[0-9]+))?"
                          r"(?:/)?$")
 
-USAGE_KEYS = ("output_tokens", "input_tokens", "num_turns", "result_subtype", "is_error")
+USAGE_KEYS = ("output_tokens", "input_tokens", "cache_read_input_tokens",
+              "num_turns", "result_subtype", "is_error")
 
 
 class UsageError(Exception):
@@ -139,7 +151,7 @@ def parse_endpoint(url):
 
 
 def egress_argv(names, egress_image, egress_src, key_file, upstream,
-                auth_style="both"):
+                auth_style="both", *, openai_model=None, request_limit=None, rotate=False):
     """Return the ``docker run`` argv for the egress gateway container.
 
     ``upstream`` is ``(scheme, host, port)``; the route flag is ``--https`` for
@@ -151,6 +163,16 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         raise UsageError("egress source and key file must be absolute")
     scheme, host, port = upstream
     route_flag = "--https" if scheme == "https" else "--http"
+    key_target = "/run/egress/key"
+    key_mount = "type=bind,source=%s,target=%s,readonly" % (key_file, key_target)
+    if rotate:
+        key_target = "/run/egress/access-token"
+        key_mount = "type=bind,source=%s,target=/run/egress,readonly" % Path(key_file).parent
+    extra = []
+    if request_limit is not None:
+        extra.extend(("--request-limit", str(request_limit), "--max-connections", "4"))
+    if openai_model is not None:
+        extra.extend(("--openai-model", openai_model))
     return [
         "docker", "run", "-d", "--rm", "--name", names["egress"],
         "--network", names["network"],
@@ -159,26 +181,39 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         "--security-opt", "no-new-privileges", "--read-only",
         "--pids-limit", "64", "--memory", "256m",
         "--mount", "type=bind,source=%s,target=/opt/egress.py,readonly" % egress_src,
-        "--mount", "type=bind,source=%s,target=/run/egress/key,readonly" % key_file,
+        "--mount", key_mount,
         egress_image, "python3", "/opt/egress.py",
-        "--bind", "0.0.0.0",
+        "--bind", "egress" if request_limit is not None else "0.0.0.0",
         route_flag, "%d=%s:%d" % (EGRESS_PORT, host, port),
-        "--key-file", "/run/egress/key",
-        "--auth-style", auth_style,
+        "--key-file", key_target,
+        "--auth-style", auth_style, *extra,
     ]
 
 
 def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
-               memory="8g", cpus="4", client_auth="api-key"):
+               memory="8g", cpus="4", client_auth="api-key", *,
+               client="claude-code", reasoning_effort=None, request_limit=None):
     """Return the ``docker run`` argv for the agent container."""
     if (not os.path.isabs(workspace)) or (not os.path.isabs(prompt_file)):
         raise UsageError("workspace and prompt file must be absolute")
     if client_auth not in CLIENT_AUTHS:
         raise UsageError("unknown client_auth: " + repr(client_auth))
-    command = client_command(model, max_turns)
-    client_env = ("CLAUDE_CODE_OAUTH_TOKEN=" + DUMMY_OAUTH_TOKEN
-                  if client_auth == "oauth"
-                  else "ANTHROPIC_API_KEY=" + DUMMY_KEY)
+    gateway = "http://egress:%d" % EGRESS_PORT
+    if client == "claude-code":
+        command = client_command(model, max_turns, request_limit=request_limit)
+        client_env = ("CLAUDE_CODE_OAUTH_TOKEN=" + DUMMY_OAUTH_TOKEN
+                      if client_auth == "oauth" else "ANTHROPIC_API_KEY=" + DUMMY_KEY)
+        environment = ["-e", "ANTHROPIC_BASE_URL=" + gateway, "-e", client_env,
+                       "-e", "HOME=/home/bench"]
+        if request_limit is None:
+            environment.extend(("-e", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16384"))
+        environment.extend(("-e", "API_TIMEOUT_MS=900000"))
+    elif client == "codex":
+        command = codex.command(model, gateway + "/v1", reasoning_effort)
+        environment = ["-e", "HOME=/home/bench", "-e", "CODEX_HOME=/home/bench/.codex",
+                       "-e", "AAB_CODEX_TOKEN=" + DUMMY_KEY]
+    else:
+        raise UsageError("unknown client")
     return [
         "docker", "run", "--rm", "-i", "--name", names["agent"],
         "--network", names["network"],
@@ -190,37 +225,37 @@ def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
         "--mount", "type=bind,source=%s,target=/work" % workspace,
         "--mount", "type=bind,source=%s,target=/run/task/PROMPT.md,readonly" % prompt_file,
         "-w", "/work",
-        "-e", "ANTHROPIC_BASE_URL=http://egress:18888",
-        "-e", client_env,
-        "-e", "HOME=/home/bench",
-        "-e", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16384",
-        "-e", "API_TIMEOUT_MS=900000",
+        *CLEAR_PROXY_ENV, *environment,
         agent_image, *command,
     ]
 
 
-def client_command(model, max_turns):
+def client_command(model, max_turns, *, request_limit=None):
     """Return the ``claude`` client argv (image command) for ``model``/``max_turns``."""
-    if not isinstance(max_turns, int) or isinstance(max_turns, bool) or max_turns < 1:
-        raise UsageError("max_turns must be a positive int")
+    if request_limit is None:
+        if type(max_turns) is not int or max_turns < 1:
+            raise UsageError("max_turns must be a positive int")
+        turns_flag = '--max-turns "$1" '
+    else:
+        turns_flag = ""
     return [
         "bash", "-c",
         "exec claude -p \"$(cat /run/task/PROMPT.md)\" --model \"$0\" "
         "--output-format stream-json --verbose "
-        "--max-turns \"$1\" --permission-mode acceptEdits "
+        + turns_flag + "--permission-mode acceptEdits "
         "--allowedTools \"$2\" --disallowedTools \"$3\" \"$4\" "
         "--strict-mcp-config --no-session-persistence",
-        model, str(max_turns), AGENT_TOOLS, DENIED_TOOLS[0], DENIED_TOOLS[1],
+        model, str(max_turns) if turns_flag else "", AGENT_TOOLS, DENIED_TOOLS[0], DENIED_TOOLS[1],
     ]
 
 
-def parse_transcript(lines):
+def parse_transcript(lines, client="claude-code"):
     """Parse stream-json ``lines``; return summary statistics.
 
     Only top-level JSON object lines count; text inside a string is ignored.
     """
     usage = {key: None for key in USAGE_KEYS}
-    usage["tool_calls"] = 0
+    usage["tool_calls"] = None if client == "codex" else 0
     usage["transcript_lines"] = 0
     for raw in lines:
         if not isinstance(raw, str):
@@ -235,7 +270,9 @@ def parse_transcript(lines):
         if not isinstance(obj, dict):
             continue
         usage["transcript_lines"] += 1
-        if obj.get("type") == "assistant":
+        if client == "codex":
+            codex.summarize_event(obj, usage)
+        elif obj.get("type") == "assistant":
             usage["tool_calls"] += _count_tool_uses(obj)
         elif obj.get("type") == "result":
             _copy_result(obj, usage)
@@ -256,15 +293,7 @@ def _count_tool_uses(obj):
 
 def _copy_result(obj, usage):
     """Copy usage/subtype/is_error/num_turns; a bool is never an int."""
-    util = obj.get("usage")
-    if isinstance(util, dict):
-        output = util.get("output_tokens")
-        input_ = util.get("input_tokens")
-        usage["output_tokens"] = output if isinstance(output, int) and not isinstance(output, bool) else None
-        usage["input_tokens"] = input_ if isinstance(input_, int) and not isinstance(input_, bool) else None
-    else:
-        usage["output_tokens"] = None
-        usage["input_tokens"] = None
+    codex.copy_usage(obj, usage, "cache_read_input_tokens")
     num_turns = obj.get("num_turns")
     usage["num_turns"] = num_turns if isinstance(num_turns, int) and not isinstance(num_turns, bool) else None
     subtype = obj.get("subtype")
@@ -331,6 +360,69 @@ def _resolve_agent_image(agent_image, env):
     return agent_image.replace(_CASE_PLACEHOLDER, case_id.lower())
 
 
+
+def _codex_credential(args, workspace):
+    """Validate the caller-provisioned credential path without opening it."""
+    path = Path(args.key_file)
+    if not path.is_absolute() or "," in str(path) or path.is_symlink():
+        raise UsageError("Codex requires an absolute, dedicated key file")
+    path = path.resolve()
+    if any(part.startswith((".codex", ".claude")) for part in path.parts) or path.name == "auth.json":
+        raise UsageError("client authentication caches are not supported")
+    source = path.parent if args.client_auth == "oauth" else path
+    workspace = Path(workspace).resolve()
+    if source == workspace or source in workspace.parents or workspace in source.parents:
+        raise UsageError("Codex credentials must be outside the candidate workspace")
+    if args.client_auth == "oauth" and (
+            path.name != "access-token" or path.parent.stat().st_mode & 0o777 != 0o700):
+        raise UsageError("OAuth requires access-token in a private directory with mode 700")
+
+
+def _inspect_image(docker, ref):
+    try:
+        result = docker(["docker", "image", "inspect", ref],
+                        capture_output=True, text=True, timeout=30)
+        meta, = json.loads(result.stdout) if result.returncode == 0 else []
+        if re.fullmatch(r"sha256:[a-f0-9]{64}", meta["Id"]):
+            return {"ref": ref, "id": meta["Id"], "repo_digests": meta.get("RepoDigests") or []}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        pass
+    raise UsageError("cannot resolve local sandbox image ID")
+
+
+def _client_version(docker, client, image):
+    binary = "codex" if client == "codex" else "claude"
+    try:
+        result = docker(["docker", "run", "--rm", "--pull=never", "--network", "none",
+                         "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
+                         "--security-opt", "no-new-privileges", *CLEAR_PROXY_ENV, "--entrypoint", binary,
+                         image, "--version"], capture_output=True, text=True, timeout=30)
+        version = re.fullmatch(r"(?:codex-cli )?([0-9]+\.[0-9]+\.[0-9]+)(?: \(Claude Code\))?",
+                               result.stdout.strip())
+        if result.returncode == 0 and version:
+            number = version[1]
+            if client != "codex" or number == codex.VERSION:
+                return number
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    raise UsageError("cannot verify sandbox client version")
+
+
+def _snapshot_sources(directory):
+    repo = Path(__file__).resolve().parent.parent
+    sources = ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+               "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
+    checksums = {}
+    for relative in sources:
+        content = (repo / relative).read_bytes()
+        saved = Path("sandbox") / relative
+        dest = directory / saved
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
+        checksums[saved.as_posix()] = hashlib.sha256(content).hexdigest()
+    return checksums
+
+
 def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sys.stdout):
     """Read ``BENCH_*``, build the network, run the egress gateway and agent,
     capture the transcript, write the usage file, tear everything down, restore
@@ -342,29 +434,85 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     for name in ("BENCH_EDITABLE_PATHS", "BENCH_WALL_SECONDS", "BENCH_TOOL_CALLS"):
         if not env.get(name):
             raise UsageError("missing " + name)
-    args.agent_image = _resolve_agent_image(args.agent_image, env)
-    run_id = env["BENCH_RUN_ID"]
+    client = getattr(args, "client", "claude-code")
+    client_auth = getattr(args, "client_auth", "api-key")
+    effort = getattr(args, "reasoning_effort", None)
+    agent_ref = _resolve_agent_image(args.agent_image, env)
     workspace = env["BENCH_WORKSPACE"]
     task_file = env["BENCH_TASK_FILE"]
     usage_file = env["BENCH_USAGE_FILE"]
     editable_paths = _parse_editable_paths(env["BENCH_EDITABLE_PATHS"])
     wall_seconds = _parse_decimal_int(env["BENCH_WALL_SECONDS"], "BENCH_WALL_SECONDS")
     tool_calls = _parse_decimal_int(env["BENCH_TOOL_CALLS"], "BENCH_TOOL_CALLS")
-    names_obj = names(run_id)
+    names_obj = names(env["BENCH_RUN_ID"])
     if (not os.path.isfile(args.key_file)) or oct(os.stat(args.key_file).st_mode & 0o777) != "0o600":
         raise UsageError("key file must be a regular file with mode 600")
+    upstream = parse_endpoint(args.endpoint)
     prompt_path = Path(usage_file).with_name("prompt.md")
-    # Build every argv before any file write or docker call: a bad argument is
-    # a UsageError (exit 2), not a failure swallowed below (exit 3) after the
-    # network already exists.
+    manifest_file = env.get("BENCH_SANDBOX_FILE")
+    request_limit = getattr(args, "max_requests", None)
+    if request_limit is not None:
+        _parse_decimal_int(str(request_limit), "max_requests")
+    egress_options = {"request_limit": request_limit}
+    if client == "codex":
+        if upstream != OPENAI_UPSTREAM or args.auth_style != "bearer":
+            raise UsageError("Codex requires https://api.openai.com with bearer auth")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", args.model):
+            raise UsageError("invalid Codex model ID")
+        _codex_credential(args, workspace)
+        if request_limit is None:
+            raise UsageError("Codex requires --max-requests")
+        egress_options.update(openai_model=args.model, rotate=client_auth == "oauth")
+        manifest_file = manifest_file or prompt_path.with_name("sandbox.json")
+    elif effort is not None:
+        raise UsageError("--reasoning-effort requires --client codex")
+
+    # 先に全引数を組み立て、入力不備を Docker の起動前に検出する。
+    egress_source = _egress_src()
     egress_command = egress_argv(
-        names_obj, args.egress_image, _egress_src(), args.key_file,
-        parse_endpoint(args.endpoint), args.auth_style)
+        names_obj, args.egress_image, egress_source, args.key_file,
+        upstream, args.auth_style, **egress_options)
     agent_command = agent_argv(
-        names_obj, args.agent_image, workspace, str(prompt_path),
-        args.model, args.max_turns, args.memory, args.cpus,
-        getattr(args, "client_auth", "api-key"))
-    write_prompt(task_file, rules_text(editable_paths, wall_seconds, tool_calls), str(prompt_path))
+        names_obj, agent_ref, workspace, str(prompt_path), args.model,
+        args.max_turns, args.memory, args.cpus, client_auth,
+        client=client, reasoning_effort=effort, request_limit=request_limit)
+    prompt = rules_text(editable_paths, wall_seconds, tool_calls)
+    if manifest_file:
+        output_limit = env.get("BENCH_OUTPUT_TOKENS")
+        if output_limit is not None:
+            output_limit = _parse_decimal_int(output_limit, "BENCH_OUTPUT_TOKENS")
+        agent_image = _inspect_image(docker, agent_ref)
+        egress_image = _inspect_image(docker, args.egress_image)
+        version = _client_version(docker, client, agent_image["id"])
+        manifest_path = Path(manifest_file)
+        files = _snapshot_sources(manifest_path.parent)
+        egress_command = egress_argv(
+            names_obj, egress_image["id"], manifest_path.parent / "sandbox/bench/egress.py",
+            args.key_file, upstream, args.auth_style, **egress_options)
+        agent_command = agent_argv(
+            names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
+            args.max_turns, args.memory, args.cpus, client_auth,
+            client=client, reasoning_effort=effort, request_limit=request_limit)
+        safe_egress = [
+            re.sub(r"^type=bind,source=.*,target=(/run/egress(?:/key)?),readonly$",
+                   r"type=bind,source=<credential>,target=\1,readonly", arg)
+            for arg in egress_command
+        ]
+        evidence = {
+            "client": client, "client_version": version, "model": args.model,
+            "agent_image": agent_image, "egress_image": egress_image,
+            "agent_argv": agent_command, "egress_argv": safe_egress,
+            "client_auth": client_auth, "reasoning_effort": effort,
+            "limits": {"wall_seconds": wall_seconds, "tool_calls": tool_calls,
+                       "output_tokens": output_limit,
+                       "max_requests": request_limit, "max_turns": args.max_turns,
+                       "memory": args.memory, "cpus": args.cpus},
+            "files_sha256": files,
+        }
+    write_prompt(task_file, prompt, str(prompt_path))
+    if manifest_file:
+        files[prompt_path.name] = hashlib.sha256(prompt_path.read_bytes()).hexdigest()
+        _write_json(manifest_file, evidence)
 
     state = {"proc": None}
 
@@ -378,6 +526,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     try:
         proc = None
         transcript = []
+        metrics = None
         try:
             if _docker(docker, ["docker", "network", "create", "--internal", names_obj["network"]], 120):
                 raise RuntimeError("network create failed")
@@ -398,29 +547,61 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             code = 3
             transcript = []
         finally:
+            if proc is not None and client == "codex":
+                metrics = _codex_metrics(docker, names_obj["egress"])
             for command in teardown_argvs(names_obj):
                 _docker(docker, command, 60)
-        _write_usage(usage_file, transcript)
+        _write_usage(usage_file, transcript, client, metrics)
         return code
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
 
 
-def _write_usage(usage_file, transcript):
+def _codex_metrics(docker, name):
+    """Collect only the gateway's bounded numeric records from Docker logs."""
+    try:
+        result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    metrics = []
+    lines = ((result.stdout or "") + "\n" + (getattr(result, "stderr", None) or "")).splitlines()
+    for line in lines:
+        if line == "responses metrics unavailable":
+            return []
+        match = re.fullmatch(r"responses metrics ([0-9]{1,12}) (missing|[0-9]{1,12})", line)
+        if match:
+            metrics.append({"tool_calls": int(match[1]),
+                            "cache_read_input_tokens": None if match[2] == "missing" else int(match[2])})
+    return metrics
+
+
+def _write_usage(usage_file, transcript, client="claude-code", metrics=None):
     """Atomically write the usage document: ``parse_transcript`` plus metadata."""
-    doc = parse_transcript(transcript)
+    doc = parse_transcript(transcript, client)
+    if client == "codex":
+        doc["egress_responses"] = metrics or []
+        doc["tool_calls"] = sum(item["tool_calls"] for item in metrics) if metrics else None
+        cached = [item["cache_read_input_tokens"] for item in doc["egress_responses"]]
+        if not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
+            doc["cache_read_input_tokens"] = None
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript"
-    doc["client"] = "claude-code"
-    directory = os.path.dirname(usage_file) or "."
+    doc["client"] = client
+    _write_json(usage_file, doc)
+
+
+def _write_json(path, doc):
+    directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
-    tmp = usage_file + ".tmp"
+    tmp = str(path) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(doc, handle)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(tmp, usage_file)
+    os.replace(tmp, path)
 
 
 def main(argv=None):
@@ -428,6 +609,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python3 -m bench.sandbox",
         description="Isolate a model run inside a private Docker network.")
+    parser.add_argument("--client", choices=CLIENTS, default="claude-code")
+    parser.add_argument("--reasoning-effort", choices=codex.REASONING_EFFORTS)
     parser.add_argument("--agent-image", required=True,
                         help="Agent image, e.g. aab/agent-claude:{case}. The "
                              "{case} placeholder is replaced with BENCH_CASE_ID "
@@ -436,12 +619,13 @@ def main(argv=None):
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--key-file", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--max-turns", type=int, required=True)
+    budget = parser.add_mutually_exclusive_group(required=True)
+    budget.add_argument("--max-requests", type=int, help="Shared upstream attempt limit, including retries.")
+    budget.add_argument("--max-turns", type=int, help="Legacy Claude Code CLI turn limit.")
     parser.add_argument("--auth-style", choices=AUTH_STYLES, default="both")
     parser.add_argument("--client-auth", choices=CLIENT_AUTHS, default="api-key",
-                        help="Agent client auth mode. For 'oauth' the agent container gets a "
-                             "dummy OAuth token; also pass --auth-style bearer so the egress "
-                             "serves bearer auth.")
+                        help="Credential mode. OAuth uses bearer auth and, with Codex, "
+                             "reads a rotating access-token from a private egress-only mount.")
     parser.add_argument("--memory", default="8g")
     parser.add_argument("--cpus", default="4")
     try:

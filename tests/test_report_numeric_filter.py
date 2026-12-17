@@ -220,7 +220,7 @@ class OutputTests(NumericFilterCase):
         self.assertEqual(code, 0, err)
         line = [ln for ln in out.splitlines() if ln.startswith("| A |")][0]
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        self.assertEqual(cells[-4:], ["-", "-", "-", "-"])
+        self.assertEqual(cells[-5:], ["-", "-", "-", "-", "-"])
         self.assertNotIn("nan", out)
 
 

@@ -30,7 +30,7 @@ LOGS = ("docker", "logs")
 READY = "ready 18888\n"
 TEARDOWN = [["docker", "rm", "-f", "aab-agent-r1"], ["docker", "rm", "-f", "aab-egress-r1"],
             ["docker", "network", "rm", "aab-net-r1"]]
-EMPTY = {"output_tokens": None, "input_tokens": None, "tool_calls": 0, "num_turns": None,
+EMPTY = {"output_tokens": None, "input_tokens": None, "cache_read_input_tokens": None, "tool_calls": 0, "num_turns": None,
          "result_subtype": None, "is_error": None, "transcript_lines": 0}
 NO_USAGE = dict(EMPTY, schema_version=1, source="transcript", client="claude-code")
 SPAWN_FAILURES = (OSError("docker is not installed"), FileNotFoundError(2, "No such file", "docker"),

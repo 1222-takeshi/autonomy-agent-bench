@@ -41,6 +41,13 @@ if mode in ("fixer", "overbudget", "junk"):
     usage(5000 if mode == "overbudget" else 10)
 if mode == "junk":
     os.makedirs("build/x"); open("build/x/obj.o", "w").write("junk")
+elif mode == "sandbox_sidecar":
+    fix()
+    print('{"type":"turn.completed","usage":{"cached_input_tokens":17}}')
+    with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
+        json.dump({"client": "codex", "cache_read_input_tokens": 17}, file)
+    with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
+        json.dump({"client": "codex", "client_version": "0.174.0", "files_sha256": {}}, file)
 elif mode == "outside":
     open("src/pkg/CMakeLists.txt", "a").write("# evil\n")
 elif mode == "symlink":
@@ -325,6 +332,16 @@ class UnitTests(RunnerCase):
 
 
 class CliOutcomes(RunnerCase):
+    def test_sandbox_sidecar_and_cache_usage_are_in_final_manifest(self):
+        self.assertEqual(self.cli("sandbox_sidecar", extra=("--verify-timeout", "30", "--kill-grace", "7")), 0)
+        record = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(record["usage"]["cache_read_input_tokens"], 17)
+        sandbox = record["agent"]["sandbox"]
+        self.assertEqual((sandbox["client"], sandbox["client_version"]), ("codex", "0.174.0"))
+        self.assertEqual(sandbox["runner_limits"], {"verify_timeout_seconds": 30, "agent_kill_grace_seconds": 7})
+        for name in ("agent.stdout", "agent.stderr", "usage.json"):
+            self.assertEqual(sandbox["files_sha256"][name], sha(self.run_dir / name))
+
     def test_fixer_passes_with_complete_manifest(self):
         with mock.patch.dict(os.environ, {"RUNNER_TEST_SECRET": "leak-me"}):
             code = self.cli("fixer", env={"SECRET_NAME": SECRET_VALUE})

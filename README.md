@@ -6,7 +6,7 @@ A benchmark for LLM agents that investigate, fix, and extend autonomous driving 
 
 ## Model Comparison & Operating Policy (Updated 26/12/17)
 
-A comparison table requires at least two reproducible configurations with complete grading and required metrics for all four cases and matching evaluation settings and attempt counts per case. No set currently qualifies. See the [run records archive](docs/run-records.md).
+A comparison table requires at least two reproducible configurations with complete grading and required metrics for all four cases and matching inputs, isolation, grading, limits, and attempt counts per case. Every comparison table has a dedicated **Client** column showing the name and version, so configurations using different clients can appear together when they meet all other requirements. Incomplete records belong in the archive. No set currently qualifies. See the [run records archive](docs/run-records.md).
 
 When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
 

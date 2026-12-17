@@ -223,8 +223,8 @@ class OutputTests(HugeIntCase):
         self.assertEqual(code, 0, err)
         line = [ln for ln in out.splitlines() if ln.startswith("| A |")][0]
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        self.assertEqual(cells[3], "3")
-        self.assertEqual(cells[-4:], ["1.5", "200", "200", "200"])
+        self.assertEqual(cells[4], "3")
+        self.assertEqual(cells[-5:], ["1.5", "200", "200", "-", "200"])
 
     def test_only_huge_values_give_null_medians_in_json_and_dashes_in_markdown(self):
         self.put_run("r1", "pass", HUGE, usage(HUGE, HUGE, HUGE))

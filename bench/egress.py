@@ -7,6 +7,9 @@ credential for the real one read from a key file before forwarding. Nothing else
 is reachable. Standard library only.
 """
 import argparse
+import http.client
+import io
+import json
 import re
 import selectors
 import ssl
@@ -26,6 +29,16 @@ HOP_HEADERS = frozenset(("connection", "proxy-connection", "keep-alive",
 AUTH_HEADERS = frozenset(("authorization", "x-api-key"))
 AUTH_STYLES = ("both", "x-api-key", "bearer")
 CHUNK_SIZE = 65536
+RESPONSES_PATH = "/v1/responses"
+MAX_RESPONSES_BYTES = 8 * 1024 * 1024
+RESPONSES_FIELDS = frozenset({
+    "model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls",
+    "reasoning", "store", "stream", "include", "prompt_cache_key", "text", "client_metadata",
+})
+LOCAL_INPUT_TYPES = (
+    "message", "reasoning", "function_call", "function_call_output",
+    "custom_tool_call", "custom_tool_call_output", "compaction", "additional_tools",
+)
 CONNECT_TIMEOUT = 30
 ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE",
                              "OPTIONS"})
@@ -40,6 +53,7 @@ LINE_CTL_RE = re.compile(r"[\r\n\x00]")
 _BAD_PREFIX = "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 BAD_REQUEST = (_BAD_PREFIX % "400 Bad Request").encode("latin-1")
 BAD_GATEWAY = (_BAD_PREFIX % "502 Bad Gateway").encode("latin-1")
+BUDGET_EXHAUSTED = (_BAD_PREFIX % "429 Too Many Requests").encode("latin-1")
 
 
 # ValueError text -> reason code for the one-line reject log. An unlisted text is
@@ -314,7 +328,7 @@ def _reject_client(client):
 
 def handle_http(client, upstream, key, idle_timeout, max_head_bytes,
                 connect=socket.create_connection, auth_style="both",
-                default_port=None, log_prefix="http"):
+                default_port=None, log_prefix="http", budget=None):
     """Read one request head, rewrite it, connect upstream, and relay the swap."""
     try:
         head, rest = read_head(client, max_head_bytes)
@@ -332,6 +346,10 @@ def handle_http(client, upstream, key, idle_timeout, max_head_bytes,
             _log_reject(client, log_prefix,
                         REJECT_REASONS.get(str(exc), DEFAULT_REJECT_REASON))
         _respond(client, BAD_REQUEST)
+        client.close()
+        return
+    if budget is not None and not budget.acquire(blocking=False):
+        _respond(client, BUDGET_EXHAUSTED)
         client.close()
         return
     try:
@@ -361,6 +379,191 @@ def handle_http(client, upstream, key, idle_timeout, max_head_bytes,
     _safe_close(client)
     _write_log("%s %d %s %s -> %s:%d\n"
                % (log_prefix, listen_port, method, path, upstream[0], upstream[1]))
+
+
+def _local_tools(tools):
+    return isinstance(tools, list) and all(
+        isinstance(tool, dict) and (
+            tool.get("type") in ("function", "custom") or
+            (tool.get("type") == "namespace" and isinstance(tool.get("tools"), list)
+             and all(isinstance(entry, dict) and entry.get("type") in ("function", "custom")
+                     for entry in tool["tools"])))
+        for tool in tools)
+
+
+def _text_content(value):
+    return value is None or isinstance(value, str) or (
+        isinstance(value, list) and all(
+            isinstance(part, dict) and part.get("type") in ("input_text", "output_text", "refusal")
+            for part in value))
+
+
+def _responses_body(client, model, max_head_bytes):
+    """Read exactly one framed HTTP request and reserialize the inference payload."""
+    head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
+    if len(head) > max_head_bytes:
+        raise ValueError("Responses headers too large")
+    line, headers = head.split(b"\r\n", 1)
+    if line != b"POST /v1/responses HTTP/1.1":
+        raise ValueError("invalid Responses route")
+    headers = http.client.parse_headers(io.BytesIO(headers))
+    lengths = headers.get_all("Content-Length", ())
+    if (len(lengths) != 1 or "Transfer-Encoding" in headers or "Content-Encoding" in headers
+            or not re.fullmatch(r"[0-9]{1,8}", lengths[0])):
+        raise ValueError("invalid Responses framing")
+    size = int(lengths[0])
+    if not 0 < size <= MAX_RESPONSES_BYTES or len(body) > size:
+        raise ValueError("invalid Responses body length")
+    if len(body) < size:
+        with client.makefile("rb") as reader:
+            body += reader.read(size - len(body))
+    if len(body) != size:
+        raise ValueError("incomplete Responses body")
+    request = json.loads(body)
+    if (not isinstance(request, dict) or request.keys() - RESPONSES_FIELDS
+            or request.get("model") != model or request.get("stream") is not True
+            or not isinstance(request.get("input"), list) or not _local_tools(request.get("tools", []))):
+        raise ValueError("invalid Responses payload")
+    # テキストのベンチマークに、外部から取得するファイルや画像を渡さない。
+    for item in request["input"]:
+        if not isinstance(item, dict) or item.get("type") not in LOCAL_INPUT_TYPES:
+            raise ValueError("invalid Responses input")
+        if item["type"] == "additional_tools" and not _local_tools(item.get("tools")):
+            raise ValueError("invalid additional Responses tools")
+        for field in ("content", "output"):
+            if field in item and not _text_content(item[field]):
+                raise ValueError("invalid Responses content")
+    request.pop("client_metadata", None)
+    request["store"] = False
+    return json.dumps(request, allow_nan=False).encode("utf-8")
+
+
+
+class _ResponsesMetrics:
+    """Observe tool calls and cache usage without recording the response body."""
+
+    def __init__(self):
+        self.pending = b""
+        self.data = bytearray()
+        self.calls = set()
+        self.finished = False
+
+    def feed(self, chunk):
+        if self.finished:
+            return
+        lines = (self.pending + chunk).split(b"\n")
+        self.pending = lines.pop()
+        for line in lines:
+            line = line.removesuffix(b"\r")
+            if line.startswith(b"data:"):
+                self.data.extend(line[5:].lstrip(b" ") + b"\n")
+            elif not line and self.data:
+                self._event(self.data)
+                self.data.clear()
+            if self.finished:
+                return
+        if len(self.pending) + len(self.data) > MAX_RESPONSES_BYTES:
+            self.close()
+
+    def close(self):
+        if not self.finished:
+            self.finished = True
+            _write_log("responses metrics unavailable\n")
+
+    def _event(self, data):
+        try:
+            event = json.loads(data)
+        except (ValueError, RecursionError):
+            self.close()
+            return
+        if not isinstance(event, dict):
+            self.close()
+            return
+        if event.get("type") == "response.output_item.done":
+            self._tool(event.get("item"))
+        elif event.get("type") == "response.completed":
+            response = event.get("response")
+            details = None
+            if isinstance(response, dict):
+                output = response.get("output")
+                if isinstance(output, list):
+                    for item in output:
+                        self._tool(item)
+                usage = response.get("usage")
+                if isinstance(usage, dict):
+                    details = usage.get("input_tokens_details")
+            if self.finished:
+                return
+            cached = details.get("cached_tokens") if isinstance(details, dict) else None
+            cache_count = str(cached) if type(cached) is int and 0 <= cached < 10 ** 12 else "missing"
+            _write_log("responses metrics %d %s\n" % (len(self.calls), cache_count))
+            self.finished = True
+
+    def _tool(self, item):
+        if isinstance(item, dict) and item.get("type") in ("function_call", "custom_tool_call"):
+            call_id = item.get("call_id")
+            if isinstance(call_id, str) and call_id:
+                self.calls.add(call_id)
+            else:
+                self.close()
+
+
+def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes):
+    budget = threading.Semaphore(request_limit)
+
+    def handle(client):
+        try:
+            body = _responses_body(client, model, max_head_bytes)
+        except (ValueError, OSError, http.client.HTTPException, RecursionError):
+            _log_reject(client, "responses", "bad_request")
+            _respond(client, BAD_REQUEST)
+            return
+        try:
+            key = read_key(key_file)
+            if not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", key):
+                raise UsageError("invalid bearer credential")
+        except UsageError:
+            _log_reject(client, "responses", "credential_unavailable")
+            _respond(client, BAD_GATEWAY)
+            return
+        if not budget.acquire(blocking=False):
+            _respond(client, BUDGET_EXHAUSTED)
+            return
+
+        # 上流へ送るヘッダーを組み直す。接続先は固定し、転送先変更やリダイレクトを許さない。
+        upstream = http.client.HTTPSConnection("api.openai.com", 443, timeout=CONNECT_TIMEOUT)
+        try:
+            upstream.connect()
+            upstream.sock.settimeout(idle_timeout)
+            upstream.request("POST", RESPONSES_PATH, body=body, headers={
+                "Authorization": "Bearer " + key, "Connection": "close",
+                "Content-Type": "application/json", "Accept": "text/event-stream",
+            })
+            response = upstream.getresponse()
+            if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+                status = response.status if 400 <= response.status <= 599 else 502
+                _respond(client, (_BAD_PREFIX % ("%d Upstream error" % status)).encode("ascii"))
+                _write_log("responses upstream status %d\n" % status)
+                upstream.close()
+                return
+        except (OSError, http.client.HTTPException):
+            upstream.close()
+            _log_reject(client, "responses", "bad_gateway")
+            _respond(client, BAD_GATEWAY)
+            return
+        metrics = _ResponsesMetrics()
+        try:
+            client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+            while chunk := response.read1(CHUNK_SIZE):
+                metrics.feed(chunk)
+                client.sendall(chunk)
+        except (OSError, http.client.HTTPException):
+            _log_reject(client, "responses", "stream_interrupted")
+        finally:
+            metrics.close()
+            upstream.close()
+
+    return handle
 
 
 def handle_tcp(client, upstream, idle_timeout,
@@ -395,7 +598,7 @@ class _Server(socketserver.ThreadingTCPServer):
 
 
 def _serve(bind, route, http_route, key, idle_timeout, max_head_bytes,
-           max_connections, connect, auth_style, default_port, log_prefix):
+           max_connections, connect, auth_style, default_port, log_prefix, responses=None, budget=None):
     listen_port, host, port = route
     upstream = (host, port)
     semaphore = threading.BoundedSemaphore(max_connections)
@@ -408,10 +611,12 @@ def _serve(bind, route, http_route, key, idle_timeout, max_head_bytes,
                 return
             try:
                 client.settimeout(30)
-                if self.server.route_kind == "http":
+                if responses is not None:
+                    responses(client)
+                elif self.server.route_kind == "http":
                     handle_http(client, upstream, key, idle_timeout, max_head_bytes,
                                 connect=connect, auth_style=auth_style,
-                                default_port=default_port, log_prefix=log_prefix)
+                                default_port=default_port, log_prefix=log_prefix, budget=budget)
                 else:
                     handle_tcp(client, upstream, idle_timeout)
             finally:
@@ -426,7 +631,7 @@ def _serve(bind, route, http_route, key, idle_timeout, max_head_bytes,
 
 def start(bind, http_routes, tcp_routes, key, idle_timeout, max_head_bytes,
           max_connections=DEFAULT_MAX_CONNECTIONS,
-          https_routes=(), auth_style="both", ca_file=None):
+          https_routes=(), auth_style="both", ca_file=None, request_limit=None):
     """Build and start one threaded server per route, returning the servers.
 
     Each route is ``(listen_port, host, port)``; ``http_routes``,
@@ -438,18 +643,19 @@ def start(bind, http_routes, tcp_routes, key, idle_timeout, max_head_bytes,
     """
     https_connect = tls_connector(ca_file) if https_routes else None
     servers = []
+    budget = threading.Semaphore(request_limit) if request_limit is not None else None
     for route in list(http_routes):
         servers.append(_serve(bind, route, True, key, idle_timeout, max_head_bytes,
                               max_connections, socket.create_connection,
-                              auth_style, None, "http"))
+                              auth_style, None, "http", budget=budget))
     for route in list(https_routes):
         servers.append(_serve(bind, route, True, key, idle_timeout, max_head_bytes,
                               max_connections, https_connect,
-                              auth_style, 443, "https"))
+                              auth_style, 443, "https", budget=budget))
     for route in list(tcp_routes):
         servers.append(_serve(bind, route, False, key, idle_timeout, max_head_bytes,
                               max_connections, socket.create_connection,
-                              auth_style, None, "http"))
+                              auth_style, None, "http", budget=budget))
     return servers
 
 
@@ -470,6 +676,8 @@ def main(argv=None):
                         metavar="LISTEN=HOST:PORT")
     parser.add_argument("--auth-style", choices=AUTH_STYLES, default="both")
     parser.add_argument("--ca-file", default=None)
+    parser.add_argument("--openai-model")
+    parser.add_argument("--request-limit", type=int)
     parser.add_argument("--key-file", default=None)
     parser.add_argument("--idle-timeout", type=int, default=DEFAULT_IDLE_TIMEOUT)
     parser.add_argument("--max-head-bytes", type=int, default=DEFAULT_MAX_HEAD_BYTES)
@@ -502,15 +710,30 @@ def main(argv=None):
             raise UsageError("at least one --http, --https or --tcp route is required")
         if (http_routes or https_routes) and not args.key_file:
             raise UsageError("--key-file is required when an --http or --https route exists")
+        if args.request_limit is not None and (args.request_limit < 1 or tcp_routes):
+            raise UsageError("request limit must be positive and only applies to HTTP routes")
+        if args.openai_model:
+            if (http_routes or tcp_routes or len(https_routes) != 1
+                    or https_routes[0][1:] != ("api.openai.com", 443)
+                    or args.auth_style != "bearer" or args.request_limit is None):
+                raise UsageError("OpenAI requires one fixed HTTPS Responses route with bearer auth")
         key = read_key(args.key_file) if args.key_file else None
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
     try:
-        servers = start(args.bind, http_routes, tcp_routes, key,
-                        args.idle_timeout, args.max_head_bytes,
-                        args.max_connections, https_routes=https_routes,
-                        auth_style=args.auth_style, ca_file=args.ca_file)
+        if args.openai_model:
+            handler = _responses_handler(args.openai_model, args.key_file, args.request_limit,
+                                         args.idle_timeout, args.max_head_bytes)
+            servers = [_serve(args.bind, https_routes[0], True, None, args.idle_timeout,
+                              args.max_head_bytes, args.max_connections, None, "bearer",
+                              443, "responses", responses=handler)]
+        else:
+            servers = start(args.bind, http_routes, tcp_routes, key,
+                            args.idle_timeout, args.max_head_bytes,
+                            args.max_connections, https_routes=https_routes,
+                            auth_style=args.auth_style, ca_file=args.ca_file,
+                            request_limit=args.request_limit)
     except OSError as exc:
         sys.stderr.write("bind failed: %s\n" % exc)
         return 2
