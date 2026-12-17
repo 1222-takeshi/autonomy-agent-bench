@@ -652,6 +652,37 @@ class RunSandboxTests(RunSandboxCase):
 
 
 class SignalTests(RunSandboxCase):
+    def test_cleanup_after_timeout_reports_an_egress_that_still_exists(self):
+        names = sandbox.names("r1")
+        for remaining, success in (("", True), ("aab-egress-r1-copy\n", True), ("aab-egress-r1\n", False)):
+            with self.subTest(remaining=remaining):
+                def docker(argv, **kwargs):
+                    if argv == TEARDOWN[1]:
+                        return subprocess.CompletedProcess(argv, 1, "", "")
+                    if argv[:3] == ["docker", "container", "ls"]:
+                        self.assertIn("name=aab-egress-r1", argv)
+                        self.assertIn("--all", argv)
+                        return subprocess.CompletedProcess(argv, 0, remaining, "")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                monitor = mock.Mock(side_effect=docker)
+                self.assertEqual(sandbox.cleanup_after_timeout(monitor, names), success)
+                self.assertEqual([entry.args[0] for entry in monitor.call_args_list[:2]],
+                                 [TEARDOWN[1], TEARDOWN[1]])
+                self.assertEqual([entry.args[0] for entry in monitor.call_args_list[-2:]],
+                                 [TEARDOWN[0], TEARDOWN[2]])
+
+    def test_sigterm_during_egress_readiness_prevents_candidate_start(self):
+        def docker(argv, **kwargs):
+            if argv[:2] == ["docker", "logs"]:
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return self.docker(argv, **kwargs)
+
+        popen = mock.Mock(return_value=FakeProc([result()], 0))
+        self.assertEqual(sandbox.run_sandbox(self.args, self.env, docker=docker, popen=popen), 3)
+        popen.assert_not_called()
+        self.assert_torn_down()
+
     def test_signal_handler_kills_the_agent_container(self):
         for signum in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=signum.name):

@@ -54,8 +54,13 @@ elif mode.startswith("sandbox_"):
         if mode.startswith("sandbox_output"):
             usage["output_tokens"] = 1001 if mode == "sandbox_output_exceeded" else None
         json.dump(usage, file)
+    client = "claude-code" if mode == "sandbox_claude_missing" else "codex"
+    if client == "claude-code":
+        with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
+            json.dump({"client": client, "source": "transcript",
+                       "output_tokens": None, "tool_calls": 2}, file)
     with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
-        json.dump({"client": "codex", "client_version": "0.174.0", "files_sha256": {},
+        json.dump({"client": client, "client_version": "0.174.0", "files_sha256": {},
                    "candidate_started": mode != "sandbox_start_failed"}, file)
 elif mode == "outside":
     open("src/pkg/CMakeLists.txt", "a").write("# evil\n")
@@ -370,12 +375,34 @@ class CliOutcomes(RunnerCase):
         self.assertEqual(self.record()["status_reason"], "agent_start_failed")
         self.assertFalse(self.verify_called())
 
+    def test_timed_out_sandbox_is_cleaned_by_runner_even_if_launcher_is_killed(self):
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"]}))
+        result = {"started": True, "timed_out": True, "exit_code": -9}
+        with mock.patch.object(run, "run_agent", return_value=result) as launch, \
+                mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as docker, \
+                mock.patch.object(run, "uuid") as uuid:
+            uuid.uuid4.return_value.hex = "0" * 32
+            self.assertEqual(self.cli(agent=agent, run_id="cancelled"), 3)
+        env = launch.call_args.args[2]
+        owner = env["BENCH_SANDBOX_ID"]
+        self.assertEqual(owner, "0" * 32)
+        commands = [entry.args[0] for entry in docker.call_args_list]
+        self.assertEqual(commands[:3], [
+            ["docker", "rm", "-f", f"aab-egress-{owner}"],
+            ["docker", "rm", "-f", f"aab-agent-{owner}"],
+            ["docker", "network", "rm", f"aab-net-{owner}"],
+        ])
+        self.assertTrue(all(entry.kwargs["env"] == env for entry in docker.call_args_list))
+        self.assertFalse(self.verify_called())
+
     def test_incomplete_budget_metrics_are_ungraded_but_preserve_violations(self):
         for mode, code, status, reason, exceeded in (
             ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
             ("sandbox_incomplete", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_output_exceeded", 1, "task_fail", "budget_exceeded:output_tokens", ["output_tokens"]),
             ("sandbox_output_missing", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_claude_missing", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_legacy", 3, "infra_error", "budget_metrics_missing", []),
         ):
             with self.subTest(mode=mode):

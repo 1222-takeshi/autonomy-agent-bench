@@ -270,6 +270,7 @@ class ResponsesEgressTest(unittest.TestCase):
                 headers = call.kwargs["headers"]
                 self.assertEqual(headers["Authorization"], "Bearer " + expected)
                 self.assertNotIn("OpenAI-Organization", headers)
+                self.assertNotIn(egress.RESPONSES_LITE_HEADER, headers)
                 self.assertIs(json.loads(call.kwargs["body"])["store"], False)
             self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
             self.assertIn(b"429", clients[2].sendall.call_args.args[0])
@@ -308,6 +309,26 @@ class ResponsesEgressTest(unittest.TestCase):
                 client.sendall.assert_called_once_with(egress.BAD_GATEWAY)
                 self.assertIn("credential_unavailable", str(log.call_args))
                 self.assertNotIn(str(key), str(log.call_args))
+
+    def test_responses_lite_header_is_allowlisted_and_validated(self):
+        header = "x-openai-internal-codex-responses-lite"
+        inputs = [{"type": "additional_tools", "tools": [{"type": "custom", "name": "exec"}]}]
+        handler = egress._responses_handler("model", "unused", 3, 10, 65536)
+        with patch.object(egress, "read_key", return_value="mock-bearer"), \
+                patch.object(egress.http.client, "HTTPSConnection") as connect, \
+                patch.object(egress, "_write_log"):
+            upstream = connect.return_value
+            upstream.getresponse.return_value.status = 400
+            handler(self.client(extra=f"{header.upper()}: true\r\n", input=inputs))
+            forwarded = upstream.request.call_args.kwargs
+            self.assertEqual(forwarded["headers"].get(header), "true")
+            self.assertNotIn("OpenAI-Organization", forwarded["headers"])
+            self.assertEqual(json.loads(forwarded["body"])["input"], inputs)
+            for extra in ("", f"{header}: false\r\n", f"{header}: true\r\n{header}: true\r\n"):
+                client = self.client(extra=extra, input=inputs)
+                handler(client)
+                client.sendall.assert_called_once_with(egress.BAD_REQUEST)
+            connect.assert_called_once()
 
     def test_claude_upstream_attempt_uses_the_same_budget_gate(self):
         client = Mock()
@@ -398,3 +419,24 @@ class ResponsesEgressTest(unittest.TestCase):
         client.sendall.assert_called_once()
         self.assertIn(b"401", client.sendall.call_args.args[0])
         self.assertNotIn(b"mock-bearer", client.sendall.call_args.args[0])
+
+    def test_incomplete_terminal_usage_can_prove_an_output_budget_breach(self):
+        event = {"type": "response.incomplete", "response": {
+            "usage": {"output_tokens": 128001, "input_tokens_details": {"cached_tokens": 5}},
+        }}
+        with patch.object(egress, "_write_log") as log:
+            metrics = egress._ResponsesMetrics()
+            metrics.feed(b"data: " + json.dumps(event).encode() + b"\n\n")
+            metrics.close()
+        docker = Mock(return_value=SimpleNamespace(
+            returncode=0, stdout="", stderr="responses metrics started\n" + log.call_args.args[0]))
+        records, complete, observed = sandbox._codex_metrics(docker, "egress")
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = Path(tmp) / "usage.json"
+            sandbox._write_usage(usage, [], "codex", records,
+                                 metrics_complete=complete, observed=observed)
+            saved = json.loads(usage.read_text())
+        self.assertIsNone(saved["tool_calls"])
+        self.assertEqual(saved["output_tokens_observed"], 128001)
+        self.assertEqual(run.budget_exceeded(
+            saved, {"tool_calls": 2, "output_tokens": 128000}), ["output_tokens"])

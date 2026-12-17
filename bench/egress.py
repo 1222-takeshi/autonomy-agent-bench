@@ -32,6 +32,7 @@ AUTH_HEADERS = frozenset(("authorization", "x-api-key"))
 AUTH_STYLES = ("both", "x-api-key", "bearer")
 CHUNK_SIZE = 65536
 RESPONSES_PATH = "/v1/responses"
+RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
 MAX_RESPONSES_BYTES = 8 * 1024 * 1024
 RESPONSES_FIELDS = frozenset({
     "model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls",
@@ -409,7 +410,7 @@ def _text_content(value):
 
 
 def _responses_body(client, model, max_head_bytes):
-    """Read exactly one framed HTTP request and reserialize the inference payload."""
+    """Return the validated payload and the pinned CLI's Responses Lite selection."""
     head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
     if len(head) > max_head_bytes:
         raise ValueError("Responses headers too large")
@@ -417,6 +418,9 @@ def _responses_body(client, model, max_head_bytes):
     if line != b"POST /v1/responses HTTP/1.1":
         raise ValueError("invalid Responses route")
     headers = http.client.parse_headers(io.BytesIO(headers))
+    lite = headers.get_all(RESPONSES_LITE_HEADER, [])
+    if lite not in ([], ["true"]):
+        raise ValueError("invalid Responses Lite header")
     lengths = headers.get_all("Content-Length", ())
     if (len(lengths) != 1 or "Transfer-Encoding" in headers or "Content-Encoding" in headers
             or not re.fullmatch(r"[0-9]{1,8}", lengths[0])):
@@ -438,15 +442,14 @@ def _responses_body(client, model, max_head_bytes):
     for item in request["input"]:
         if not isinstance(item, dict) or item.get("type") not in LOCAL_INPUT_TYPES:
             raise ValueError("invalid Responses input")
-        if item["type"] == "additional_tools" and not _local_tools(item.get("tools")):
+        if item["type"] == "additional_tools" and (not lite or not _local_tools(item.get("tools"))):
             raise ValueError("invalid additional Responses tools")
         for field in ("content", "output"):
             if field in item and not _text_content(item[field]):
                 raise ValueError("invalid Responses content")
     request.pop("client_metadata", None)
     request["store"] = False
-    return json.dumps(request, allow_nan=False).encode("utf-8")
-
+    return json.dumps(request, allow_nan=False).encode("utf-8"), bool(lite)
 
 
 def _token_count(value):
@@ -493,12 +496,20 @@ class _ResponsesMetrics:
         if not isinstance(event, dict):
             self.close()
             return
-        if event.get("type") == "response.output_item.done":
+        kind = event.get("type")
+        if kind == "response.output_item.done":
             self._tool(event.get("item"))
-        elif event.get("type") == "response.completed":
+        elif kind in ("response.completed", "response.incomplete"):
             response = event.get("response")
+            if not isinstance(response, dict):
+                self.close()
+                return
+            if kind == "response.incomplete":
+                # 終了時の使用量は有効でも、ツール列は途中までしか観測できない。
+                self._log_usage(response, partial=True)
+                return
             # Codex は完了イベントの output を省略できる。ツールは先行イベントから数える。
-            output = response.get("output", []) if isinstance(response, dict) else None
+            output = response.get("output", [])
             if not isinstance(output, list):
                 self.close()
                 return
@@ -506,14 +517,18 @@ class _ResponsesMetrics:
                 self._tool(item)
                 if self.finished:
                     return
-            usage = response.get("usage")
-            if not isinstance(usage, dict):
-                usage = {}
-            details = usage.get("input_tokens_details")
-            cached = details.get("cached_tokens") if isinstance(details, dict) else None
-            _write_log("responses metrics %d %s %s\n"
-                       % (len(self.calls), _token_count(cached), _token_count(usage.get("output_tokens"))))
-            self.finished = True
+            self._log_usage(response)
+
+    def _log_usage(self, response, *, partial=False):
+        usage = response.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        details = usage.get("input_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
+        _write_log("responses metrics%s %d %s %s\n" % (
+            " partial" if partial else "", len(self.calls), _token_count(cached),
+            _token_count(usage.get("output_tokens"))))
+        self.finished = True
 
     def _tool(self, item):
         if isinstance(item, dict) and item.get("type") in ("function_call", "custom_tool_call"):
@@ -530,7 +545,7 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
 
     def handle(client):
         try:
-            body = _responses_body(client, model, max_head_bytes)
+            body, lite = _responses_body(client, model, max_head_bytes)
         except (ValueError, OSError, http.client.HTTPException, RecursionError):
             _log_reject(client, "responses", "bad_request")
             _respond(client, BAD_REQUEST)
@@ -548,6 +563,12 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
             return
 
         # 上流へ送るヘッダーを組み直す。接続先は固定し、転送先変更やリダイレクトを許さない。
+        headers = {
+            "Authorization": "Bearer " + key, "Connection": "close",
+            "Content-Type": "application/json", "Accept": "text/event-stream",
+        }
+        if lite:
+            headers[RESPONSES_LITE_HEADER] = "true"
         upstream = http.client.HTTPSConnection("api.openai.com", 443, timeout=CONNECT_TIMEOUT)
         metrics = _ResponsesMetrics()
         _write_log("responses metrics started\n")
@@ -555,10 +576,7 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
         try:
             upstream.connect()
             upstream.sock.settimeout(idle_timeout)
-            upstream.request("POST", RESPONSES_PATH, body=body, headers={
-                "Authorization": "Bearer " + key, "Connection": "close",
-                "Content-Type": "application/json", "Accept": "text/event-stream",
-            })
+            upstream.request("POST", RESPONSES_PATH, body=body, headers=headers)
             response = upstream.getresponse()
             if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
                 status = response.status if 400 <= response.status <= 599 else 502

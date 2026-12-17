@@ -212,7 +212,7 @@ class SpawnFailureTests(SandboxErrorCase):
 
 
 class EarlySignalTests(SandboxErrorCase):
-    def test_a_signal_before_the_agent_starts_kills_nothing_and_teardown_still_runs(self):
+    def test_a_signal_before_the_agent_starts_cancels_setup_and_runs_teardown(self):
         for signum in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=signum.name):
                 self.reset()
@@ -229,8 +229,9 @@ class EarlySignalTests(SandboxErrorCase):
                         handler(signum, None)
 
                 self.hook = hook
-                self.assertEqual(self.run_it([RESULT], code=0), 0)
+                self.assertEqual(self.run_it([RESULT], code=0), 3)
                 self.assertEqual(handled, [True])
+                self.assertFalse(self.popens)
                 self.assertEqual([argv for argv in self.events if argv[:2] == ["docker", "kill"]], [])
                 self.assertEqual(self.events[0][:3], ["docker", "network", "create"])
                 self.assertEqual(self.events[-3:], TEARDOWN)

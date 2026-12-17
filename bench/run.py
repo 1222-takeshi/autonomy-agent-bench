@@ -18,9 +18,11 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 import bench.catalog as catalog
+import bench.sandbox as sandbox_launcher
 import bench.verify as verify
 import bench.workspace as workspace
 
@@ -154,10 +156,12 @@ def budget_exceeded(usage, limits):
 def decide(agent_result, violations, exceeded, verify_record):
     """Pick the first matching outcome: ``(status, reason)``.
 
-    Precedence: an agent that never started, edits outside the editable paths,
-    a wall-clock timeout, a budget breach, missing budget metrics, and the
-    verify record.
+    Precedence: a sandbox cleanup failure, an agent that never started, edits
+    outside the editable paths, a wall-clock timeout, a budget breach, missing
+    budget metrics, and the verify record.
     """
+    if agent_result.get("sandbox_cleanup_failed"):
+        return ("infra_error", "sandbox_cleanup_failed")
     if not agent_result.get("started"):
         return ("infra_error", "agent_start_failed")
     if violations:
@@ -463,6 +467,20 @@ def _prepare_workspace(ctx, run_dir, top):
     return workspace_dir
 
 
+def _record_sandbox(ctx, sandbox, args):
+    ctx["sandbox"] = sandbox
+    if sandbox is None:
+        return
+    sandbox["runner_limits"] = {"verify_timeout_seconds": args.verify_timeout,
+                                "agent_kill_grace_seconds": args.kill_grace}
+    files = sandbox.get("files_sha256")
+    if isinstance(files, dict):
+        for filename in ("agent.stdout", "agent.stderr", "usage.json"):
+            path = ctx["run_dir"] / filename
+            if path.is_file() and not path.is_symlink():
+                files[filename] = workspace.sha256_file(path)
+
+
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     """Run the agent, then capture usage, changes, and editable-path edits.
 
@@ -488,6 +506,11 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_OUTPUT_TOKENS": str(limits["output_tokens"]),
         "BENCH_TOOL_CALLS": str(limits["tool_calls"]),
     }
+    invocation = agent["argv"][1:]
+    is_sandbox = (invocation[:2] == ["-m", "bench.sandbox"]
+                  or bool(invocation and Path(invocation[0]).parts[-2:] == ("bench", "sandbox.py")))
+    sandbox_id = uuid.uuid4().hex
+    bench_vars["BENCH_SANDBOX_ID"] = sandbox_id
     env = agent_env(agent, bench_vars, os.environ)
     agent_result = run_agent(
         agent["argv"], workspace_dir, env,
@@ -495,25 +518,22 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         limits["wall_seconds"], args.kill_grace)
 
     sandbox, _ = read_usage(run_dir / "sandbox.json")
-    ctx["sandbox"] = sandbox
-    invocation = agent["argv"][1:]
-    is_sandbox = (invocation[:2] == ["-m", "bench.sandbox"]
-                  or bool(invocation and Path(invocation[0]).parts[-2:] == ("bench", "sandbox.py")))
+    measured_sandbox = (sandbox or {}).get("sandbox_id") == sandbox_id
+    if agent_result.get("timed_out") and (is_sandbox or measured_sandbox):
+        docker = partial(subprocess.run, cwd=workspace_dir, env=env)
+        if not sandbox_launcher.cleanup_after_timeout(docker, sandbox_launcher.names(sandbox_id)):
+            agent_result["sandbox_cleanup_failed"] = True
+
+    _record_sandbox(ctx, sandbox, args)
     if (sandbox or {}).get("candidate_started", not is_sandbox) is not True:
         agent_result["started"] = False
-    if sandbox is not None:
-        ctx["sandbox"]["runner_limits"] = {"verify_timeout_seconds": args.verify_timeout,
-                                          "agent_kill_grace_seconds": args.kill_grace}
-    if ctx["sandbox"] is not None and isinstance(ctx["sandbox"].get("files_sha256"), dict):
-        for filename in ("agent.stdout", "agent.stderr", "usage.json"):
-            path = run_dir / filename
-            if path.is_file() and not path.is_symlink():
-                ctx["sandbox"]["files_sha256"][filename] = workspace.sha256_file(path)
     usage, usage_note = read_usage(run_dir / "usage.json")
     budget_usage = usage
-    if (sandbox or {}).get("client") == "codex":
+    client = (sandbox or {}).get("client")
+    if is_sandbox or measured_sandbox or client in sandbox_launcher.CLIENTS:
         measured = usage or {}
-        if measured.get("source") != "transcript+egress":
+        source = "transcript+egress" if client == "codex" else "transcript"
+        if measured.get("source") != source:
             budget_usage = None
         counts = (measured.get(key) for key in ("tool_calls", "output_tokens"))
         if budget_usage is None or any(type(value) is not int or value < 0 for value in counts):
@@ -614,11 +634,8 @@ def _execute(args, ctx):
     verify_obj, verify_note_out = _verify_summary(
         run_dir, grade_invoked, verify_record, verify_note)
 
-    if override_reason:
-        if agent_result.get("started"):
-            status, reason = ("invalid_submission", override_reason)
-        else:
-            status, reason = decide(agent_result, violations, exceeded, verify_record)
+    if override_reason and agent_result.get("started") and not agent_result.get("sandbox_cleanup_failed"):
+        status, reason = ("invalid_submission", override_reason)
     else:
         status, reason = decide(agent_result, violations, exceeded, verify_record)
 

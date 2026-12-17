@@ -328,6 +328,31 @@ def _docker(docker, argv, timeout):
         return 1
 
 
+def cleanup_after_timeout(docker, names_obj):
+    """Clean this run even if the runner had to kill the launcher."""
+    success = True
+    agent, egress, network = teardown_argvs(names_obj)
+    # 認証をマウントしたコンテナを先に撤去する。
+    for command in (egress, agent, network):
+        if _docker(docker, command, 10) == 0:
+            continue
+        if _docker(docker, command, 10) == 0:
+            continue
+        # 正常に片付け済みの場合も Docker は rm に非ゼロを返す。
+        kind = "network" if command is network else "container"
+        name = command[-1]
+        name_format = "{{.Names}}" if kind == "container" else "{{.Name}}"
+        query = ["docker", kind, "ls", "--filter", "name=" + name, "--format", name_format]
+        if kind == "container":
+            query.append("--all")
+        try:
+            result = docker(query, capture_output=True, text=True, timeout=5)
+            success &= result.returncode == 0 and name not in result.stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            success = False
+    return success
+
+
 def _network_isolated(docker, name):
     """Verify that the engine created an internal bridge with no gateway address."""
     result = docker(["docker", "network", "inspect", name],
@@ -344,9 +369,11 @@ def _egress_src():
     return Path(__file__).with_name("egress.py").resolve()
 
 
-def _egress_ready(docker, name):
+def _egress_ready(docker, name, cancelled):
     """Poll ``docker logs`` up to 15 times for the gateway's ``ready`` line."""
     for _ in range(15):
+        if cancelled():
+            return False
         try:
             completed = docker(["docker", "logs", name],
                                capture_output=True, text=True, timeout=10)
@@ -465,11 +492,15 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     client = getattr(args, "client", "claude-code")
     client_auth = getattr(args, "client_auth", "api-key")
     effort = getattr(args, "reasoning_effort", None)
+    sandbox_id = env.get("BENCH_SANDBOX_ID")
     manifest_file = env.get("BENCH_SANDBOX_FILE")
     if client == "codex" and not manifest_file:
         manifest_file = Path(env["BENCH_USAGE_FILE"]).with_name("sandbox.json")
+    evidence = {"candidate_started": False}
+    if sandbox_id:
+        evidence["sandbox_id"] = sandbox_id
     if manifest_file:
-        _write_json(manifest_file, {"candidate_started": False})
+        _write_json(manifest_file, evidence)
     agent_ref = _resolve_agent_image(args.agent_image, env)
     workspace = env["BENCH_WORKSPACE"]
     task_file = env["BENCH_TASK_FILE"]
@@ -477,7 +508,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     editable_paths = _parse_editable_paths(env["BENCH_EDITABLE_PATHS"])
     wall_seconds = _parse_decimal_int(env["BENCH_WALL_SECONDS"], "BENCH_WALL_SECONDS")
     tool_calls = _parse_decimal_int(env["BENCH_TOOL_CALLS"], "BENCH_TOOL_CALLS")
-    names_obj = names(env["BENCH_RUN_ID"])
+    names_obj = names(sandbox_id or env["BENCH_RUN_ID"])
     key_file = args.key_file
     if (not os.path.isfile(key_file)) or oct(os.stat(key_file).st_mode & 0o777) != "0o600":
         raise UsageError("key file must be a regular file with mode 600")
@@ -530,49 +561,51 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                    r"type=bind,source=<credential>,target=\1,readonly", arg)
             for arg in egress_command
         ]
-        evidence = {
-            "candidate_started": False,
+        evidence.update({
             "client": client, "client_version": version, "model": args.model,
             "agent_image": agent_image, "egress_image": egress_image,
             "agent_argv": agent_command, "egress_argv": safe_egress,
             "client_auth": client_auth, "reasoning_effort": effort,
             "limits": {"wall_seconds": wall_seconds, "tool_calls": tool_calls,
+                       "tool_call_unit": "model_emitted_call",
                        "output_tokens": output_limit,
                        "max_requests": request_limit, "max_turns": args.max_turns,
                        "memory": args.memory, "cpus": args.cpus},
             "files_sha256": files,
-        }
+        })
     write_prompt(task_file, prompt, str(prompt_path))
     if manifest_file:
         files[prompt_path.name] = hashlib.sha256(prompt_path.read_bytes()).hexdigest()
         _write_json(manifest_file, evidence)
 
-    state = {"proc": None}
+    proc = None
+    cancelled = False
 
     def on_signal(signum, frame):
-        proc = state["proc"]
-        if proc is not None:
+        nonlocal cancelled
+        already_cancelled, cancelled = cancelled, True
+        if proc is not None and not already_cancelled:
             _docker(docker, ["docker", "kill", names_obj["agent"]], 30)
 
     old_term = signal.signal(signal.SIGTERM, on_signal)
     old_int = signal.signal(signal.SIGINT, on_signal)
     try:
-        proc = None
         transcript = []
         metrics, metrics_complete, observed = [], False, 0
         try:
-            if _docker(docker, network_create_argv(names_obj), 120):
+            if cancelled or _docker(docker, network_create_argv(names_obj), 120):
                 raise RuntimeError("network create failed")
-            if not _network_isolated(docker, names_obj["network"]):
+            if cancelled or not _network_isolated(docker, names_obj["network"]):
                 raise RuntimeError("network isolation could not be verified")
-            if _docker(docker, egress_command, 120):
+            if cancelled or _docker(docker, egress_command, 120):
                 raise RuntimeError("egress start failed")
-            if _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
+            if cancelled or _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
                 raise RuntimeError("network connect failed")
-            if not _egress_ready(docker, names_obj["egress"]):
+            if not _egress_ready(docker, names_obj["egress"], lambda: cancelled) or cancelled:
                 raise RuntimeError("egress did not become ready")
             proc = popen(agent_command, stdout=subprocess.PIPE, text=True)
-            state["proc"] = proc
+            if cancelled:
+                raise RuntimeError("candidate launch cancelled")
             for line in proc.stdout:
                 if manifest_file and not evidence["candidate_started"]:
                     evidence["candidate_started"] = True
@@ -620,11 +653,14 @@ def _codex_metrics(docker, name):
             opened += 1
         if line == "responses tool observed":
             observed += 1
-        match = re.fullmatch(r"responses metrics ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
+        match = re.fullmatch(
+            r"responses metrics( partial)? ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
         if match:
-            metrics.append({"tool_calls": int(match[1]),
-                            "cache_read_input_tokens": None if match[2] == "missing" else int(match[2]),
-                            "output_tokens": None if match[3] == "missing" else int(match[3])})
+            metrics.append({"tool_calls": int(match[2]),
+                            "cache_read_input_tokens": None if match[3] == "missing" else int(match[3]),
+                            "output_tokens": None if match[4] == "missing" else int(match[4])})
+            if match[1]:
+                metrics[-1]["incomplete"] = True
         partial = re.fullmatch(r"responses metrics unavailable ([0-9]{1,12})", line)
         if partial:
             metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None, "output_tokens": None,
