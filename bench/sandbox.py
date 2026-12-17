@@ -302,6 +302,14 @@ def _copy_result(obj, usage):
     usage["is_error"] = is_error if isinstance(is_error, bool) else None
 
 
+def network_create_argv(names):
+    return [
+        "docker", "network", "create", "--driver", "bridge", "--internal",
+        "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+        "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated", names["network"],
+    ]
+
+
 def teardown_argvs(names):
     """Return the teardown commands: kill agent, kill egress, remove network."""
     return [
@@ -317,6 +325,17 @@ def _docker(docker, argv, timeout):
         return docker(argv, capture_output=True, text=True, timeout=timeout).returncode
     except (OSError, subprocess.TimeoutExpired):
         return 1
+
+
+def _network_isolated(docker, name):
+    """Verify that the engine created an internal bridge with no gateway address."""
+    result = docker(["docker", "network", "inspect", name],
+                    capture_output=True, text=True, timeout=10)
+    if result.returncode != 0:
+        return False
+    network, = json.loads(result.stdout)
+    return (network["Internal"] is True and network["Driver"] == "bridge"
+            and not any(config.get("Gateway") for config in network["IPAM"]["Config"]))
 
 
 def _egress_src():
@@ -437,6 +456,11 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     client = getattr(args, "client", "claude-code")
     client_auth = getattr(args, "client_auth", "api-key")
     effort = getattr(args, "reasoning_effort", None)
+    manifest_file = env.get("BENCH_SANDBOX_FILE")
+    if client == "codex" and not manifest_file:
+        manifest_file = Path(env["BENCH_USAGE_FILE"]).with_name("sandbox.json")
+    if manifest_file:
+        _write_json(manifest_file, {"candidate_started": False})
     agent_ref = _resolve_agent_image(args.agent_image, env)
     workspace = env["BENCH_WORKSPACE"]
     task_file = env["BENCH_TASK_FILE"]
@@ -449,7 +473,6 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         raise UsageError("key file must be a regular file with mode 600")
     upstream = parse_endpoint(args.endpoint)
     prompt_path = Path(usage_file).with_name("prompt.md")
-    manifest_file = env.get("BENCH_SANDBOX_FILE")
     request_limit = getattr(args, "max_requests", None)
     if request_limit is not None:
         _parse_decimal_int(str(request_limit), "max_requests")
@@ -463,7 +486,6 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         if request_limit is None:
             raise UsageError("Codex requires --max-requests")
         egress_options.update(openai_model=args.model, rotate=client_auth == "oauth")
-        manifest_file = manifest_file or prompt_path.with_name("sandbox.json")
     elif effort is not None:
         raise UsageError("--reasoning-effort requires --client codex")
 
@@ -499,6 +521,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             for arg in egress_command
         ]
         evidence = {
+            "candidate_started": False,
             "client": client, "client_version": version, "model": args.model,
             "agent_image": agent_image, "egress_image": egress_image,
             "agent_argv": agent_command, "egress_argv": safe_egress,
@@ -526,10 +549,12 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     try:
         proc = None
         transcript = []
-        metrics = None
+        metrics, metrics_complete, observed = [], False, 0
         try:
-            if _docker(docker, ["docker", "network", "create", "--internal", names_obj["network"]], 120):
+            if _docker(docker, network_create_argv(names_obj), 120):
                 raise RuntimeError("network create failed")
+            if not _network_isolated(docker, names_obj["network"]):
+                raise RuntimeError("network isolation could not be verified")
             if _docker(docker, egress_command, 120):
                 raise RuntimeError("egress start failed")
             if _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
@@ -539,19 +564,27 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             proc = popen(agent_command, stdout=subprocess.PIPE, text=True)
             state["proc"] = proc
             for line in proc.stdout:
+                if manifest_file and not evidence["candidate_started"]:
+                    evidence["candidate_started"] = True
+                    _write_json(manifest_file, evidence)
                 out.write(line)
                 out.flush()
                 transcript.append(line)
             code = proc.wait()
+            # Docker は起動や実行ファイルのエラーを 125、126、127 で返す。
+            if manifest_file and not evidence["candidate_started"] and code not in (125, 126, 127):
+                evidence["candidate_started"] = True
+                _write_json(manifest_file, evidence)
         except Exception:
             code = 3
             transcript = []
         finally:
             if proc is not None and client == "codex":
-                metrics = _codex_metrics(docker, names_obj["egress"])
+                metrics, metrics_complete, observed = _codex_metrics(docker, names_obj["egress"])
             for command in teardown_argvs(names_obj):
                 _docker(docker, command, 60)
-        _write_usage(usage_file, transcript, client, metrics)
+        _write_usage(usage_file, transcript, client, metrics,
+                     metrics_complete=metrics_complete, observed=observed)
         return code
     finally:
         signal.signal(signal.SIGTERM, old_term)
@@ -559,33 +592,46 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
 
 
 def _codex_metrics(docker, name):
-    """Collect only the gateway's bounded numeric records from Docker logs."""
+    """Collect numeric records and check that every opened stream completed."""
     try:
         result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    if result.returncode != 0:
-        return []
+        return [], False, 0
     metrics = []
+    opened = observed = 0
     lines = ((result.stdout or "") + "\n" + (getattr(result, "stderr", None) or "")).splitlines()
     for line in lines:
-        if line == "responses metrics unavailable":
-            return []
+        if line == "responses metrics started":
+            opened += 1
+        if line == "responses tool observed":
+            observed += 1
         match = re.fullmatch(r"responses metrics ([0-9]{1,12}) (missing|[0-9]{1,12})", line)
         if match:
             metrics.append({"tool_calls": int(match[1]),
                             "cache_read_input_tokens": None if match[2] == "missing" else int(match[2])})
-    return metrics
+        partial = re.fullmatch(r"responses metrics unavailable ([0-9]{1,12})", line)
+        if partial:
+            metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None,
+                            "incomplete": True})
+    recorded = sum(item["tool_calls"] for item in metrics)
+    complete = (result.returncode == 0 and opened > 0 and opened == len(metrics) and recorded == observed
+                and not any(item.get("incomplete") for item in metrics))
+    # 開いたままの SSE でも、重複排除済みの観測件数はログに残る。
+    return metrics, complete, max(observed, recorded)
 
 
-def _write_usage(usage_file, transcript, client="claude-code", metrics=None):
+def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
+                 metrics_complete=False, observed=0):
     """Atomically write the usage document: ``parse_transcript`` plus metadata."""
     doc = parse_transcript(transcript, client)
     if client == "codex":
-        doc["egress_responses"] = metrics or []
-        doc["tool_calls"] = sum(item["tool_calls"] for item in metrics) if metrics else None
-        cached = [item["cache_read_input_tokens"] for item in doc["egress_responses"]]
-        if not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
+        doc["egress_responses"] = metrics
+        if metrics_complete:
+            doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
+        elif observed or metrics:
+            doc["tool_calls_observed"] = observed
+        cached = [item["cache_read_input_tokens"] for item in metrics]
+        if not metrics_complete or not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
             doc["cache_read_input_tokens"] = None
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript"

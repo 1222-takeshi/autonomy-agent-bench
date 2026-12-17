@@ -90,7 +90,7 @@ class SandboxErrorCase(unittest.TestCase):
     def reset(self):
         """Forget the recorded calls; every ``docker`` call succeeds and the gateway log says ready."""
         self.events, self.popens, self.out, self.hook = [], [], io.StringIO(), None
-        self.outcomes = {LOGS: [READY]}
+        self.outcomes = {LOGS: [READY], ("docker", "network", "inspect"): ['[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{}]}}]']}
         self.popen_error = None
         self.sleep.reset_mock()
 
@@ -151,11 +151,11 @@ class EgressPollFailureTests(SandboxErrorCase):
                 code = self.run_it([RESULT], code=0)
                 self.assertEqual(self.log_polls(), 15)
                 self.assertEqual(self.sleep.call_args_list, [mock.call(1)] * 15)
-                self.assert_failed_before_the_agent(code, setup_calls=3 + 15)
+                self.assert_failed_before_the_agent(code, setup_calls=4 + 15)
 
     def test_a_poll_that_fails_on_the_last_attempt_is_not_ready(self):
         self.outcomes[LOGS] = ["starting\n"] * 14 + [OSError("docker gone")]
-        self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=3 + 15)
+        self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=4 + 15)
 
     def test_the_ready_line_may_follow_other_log_lines(self):
         self.outcomes[LOGS] = ["pulling image\nlistening\n" + READY]
@@ -173,8 +173,9 @@ class EgressPollFailureTests(SandboxErrorCase):
 class SpawnFailureTests(SandboxErrorCase):
     def test_a_setup_command_that_cannot_run_ends_in_exit_3_without_an_agent(self):
         setups = {"network create": (("docker", "network", "create"), 1),
-                  "egress run": (("docker", "run"), 2),
-                  "network connect": (("docker", "network", "connect"), 3)}
+                  "network inspect": (("docker", "network", "inspect"), 2),
+                  "egress run": (("docker", "run"), 3),
+                  "network connect": (("docker", "network", "connect"), 4)}
         for label, (prefix, setup_calls) in setups.items():
             for failure in SPAWN_FAILURES:
                 with self.subTest(step=label, failure=repr(failure)):
@@ -188,7 +189,7 @@ class SpawnFailureTests(SandboxErrorCase):
             with self.subTest(failure=repr(failure)):
                 self.reset()
                 self.outcomes[("docker", "run")] = [failure]
-                self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=2)
+                self.assert_failed_before_the_agent(self.run_it([RESULT]), setup_calls=3)
 
     def test_an_agent_that_cannot_be_spawned_ends_in_exit_3_with_the_usage_written(self):
         for failure in SPAWN_FAILURES[:2]:

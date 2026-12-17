@@ -64,11 +64,12 @@ agent 定義の例:
 
 | 条件 | 状態 | `status_reason` |
 |---|---|---|
-| agent を起動できない | `infra_error` | `agent_start_failed` |
+| 候補を起動できない（隔離ランチャーの事前確認失敗を含む） | `infra_error` | `agent_start_failed` |
 | bundle・採点テスト・catalog の改変 | `invalid_submission` | `bundle_changed` など |
 | 編集範囲の外の変更、リンク、特殊ファイル | `invalid_submission` | `edit_outside_editable_paths` |
 | 制限時間の超過 | `task_fail` | `wall_budget_exceeded` |
 | 出力 tokens・tool 回数の超過 | `task_fail` | `budget_exceeded:<項目>` |
+| Codex の出力 tokens またはツール回数が欠け、予算を判定できない | `infra_error` | `budget_metrics_missing` |
 | 採点結果がある | 採点結果の状態 | `graded` |
 | 採点記録が読めない | `infra_error` | `verify_record_invalid` |
 

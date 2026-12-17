@@ -407,6 +407,7 @@ class RunSandboxCase(unittest.TestCase):
 
     def reset(self):
         self.events, self.docker_failures, self.logs, self.out = [], {}, ["ready 18888\n"], io.StringIO()
+        self.network_inspect = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{}]}}]'
 
     def docker(self, argv, **kw):
         self.events.append(("docker", list(argv), kw))
@@ -416,6 +417,8 @@ class RunSandboxCase(unittest.TestCase):
                 if isinstance(outcome, BaseException):
                     raise outcome
                 code = outcome
+        if argv[:3] == ["docker", "network", "inspect"]:
+            stdout = self.network_inspect
         if argv[:2] == ["docker", "logs"]:
             stdout = self.logs.pop(0) if len(self.logs) > 1 else self.logs[0]
         if code and kw.get("check"):
@@ -445,21 +448,34 @@ class RunSandboxTests(RunSandboxCase):
     def test_success_runs_steps_in_order_then_tears_down(self):
         self.assertEqual(self.run_it([result()], 0), 0)
         seq = self.seq()
-        self.assertEqual(len(seq), 8)
-        self.assertEqual(seq[0], ("docker", ["docker", "network", "create", "--internal", "aab-net-r1"]))
-        egress = seq[1][1]
+        self.assertEqual(len(seq), 9)
+        self.assertEqual(seq[0], ("docker", [
+            "docker", "network", "create", "--driver", "bridge", "--internal",
+            "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+            "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated", "aab-net-r1",
+        ]))
+        self.assertEqual(seq[1][1][:4], ["docker", "network", "inspect", "aab-net-r1"])
+        egress = seq[2][1]
         marker = "type=bind,source="
         (mount,) = [a for a in egress if a.startswith(marker) and a.endswith(",target=/opt/egress.py,readonly")]
         source = mount[len(marker):-len(",target=/opt/egress.py,readonly")]
         self.assertTrue(os.path.isabs(source))
         self.assertEqual(egress, sandbox.egress_argv(NAMES, "egress:img", source, str(self.key), UPSTREAM))
-        self.assertEqual(seq[2], ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]))
-        self.assertEqual(seq[3], ("docker", ["docker", "logs", "aab-egress-r1"]))
+        self.assertEqual(seq[3], ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]))
+        self.assertEqual(seq[4], ("docker", ["docker", "logs", "aab-egress-r1"]))
         logs_kw = [kw for kind, argv, kw in self.events if argv == ["docker", "logs", "aab-egress-r1"]]
         self.assertTrue(logs_kw and all(kw.get("timeout") == 10 for kw in logs_kw), logs_kw)
         agent = sandbox.agent_argv(NAMES, "agent:img", str(self.workspace), str(self.prompt), "m-1", 200, "8g", "4")
-        self.assertEqual(seq[4], ("popen", agent))
-        self.assertEqual(seq[5:], [("docker", argv) for argv in TEARDOWN])
+        self.assertEqual(seq[5], ("popen", agent))
+        self.assertEqual(seq[6:], [("docker", argv) for argv in TEARDOWN])
+
+    def test_gateway_address_aborts_before_starting_containers(self):
+        self.network_inspect = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{"Gateway": "192.0.2.1"}]}}]'
+        self.assertEqual(self.run_it([result()]), 3)
+        self.assertEqual([argv[:3] for argv in self.docker_calls()[:-3]],
+                         [["docker", "network", "create"], ["docker", "network", "inspect"]])
+        self.assertNotIn("popen", [kind for kind, _ in self.seq()])
+        self.assert_torn_down()
 
     def test_case_placeholder_in_agent_image_uses_the_lowercased_case_id(self):
         self.args.agent_image = "aab/agent-claude:{case}"
@@ -574,8 +590,8 @@ class RunSandboxTests(RunSandboxCase):
 
     def test_setup_failures_return_3_without_starting_the_agent(self):
         create, run, connect = ("docker", "network", "create"), ("docker", "run"), ("docker", "network", "connect")
-        cases = {"create": ({create: 1}, 1), "egress": ({run: 125}, 2),
-                 "connect": ({connect: 1}, 3), "never ready": ({}, 3 + 15)}
+        cases = {"create": ({create: 1}, 1), "egress": ({run: 125}, 3),
+                 "connect": ({connect: 1}, 4), "never ready": ({}, 4 + 15)}
         for label, (fail, before_teardown) in cases.items():
             with self.subTest(label):
                 self.reset()

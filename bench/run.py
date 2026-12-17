@@ -144,6 +144,8 @@ def budget_exceeded(usage, limits):
     exceeded = []
     for key in ("output_tokens", "tool_calls"):
         value = usage.get(key)
+        if key == "tool_calls" and value is None:
+            value = usage.get("tool_calls_observed")
         if isinstance(value, int) and not isinstance(value, bool) and value > limits.get(key, 0):
             exceeded.append(key)
     return exceeded
@@ -153,8 +155,8 @@ def decide(agent_result, violations, exceeded, verify_record):
     """Pick the first matching outcome: ``(status, reason)``.
 
     Precedence: an agent that never started, edits outside the editable paths,
-    a wall-clock timeout, a budget breach, a valid verify record, otherwise an
-    infra error for the bad record.
+    a wall-clock timeout, a budget breach, missing budget metrics, and the
+    verify record.
     """
     if not agent_result.get("started"):
         return ("infra_error", "agent_start_failed")
@@ -164,6 +166,8 @@ def decide(agent_result, violations, exceeded, verify_record):
         return ("task_fail", "wall_budget_exceeded")
     if exceeded:
         return ("task_fail", "budget_exceeded:" + ",".join(exceeded))
+    if agent_result.get("budget_metrics_missing"):
+        return ("infra_error", "budget_metrics_missing")
     if isinstance(verify_record, dict) and verify_record.get("status") in STATUSES:
         return (verify_record["status"], "graded")
     return ("infra_error", "verify_record_invalid")
@@ -362,6 +366,21 @@ def _write_manifest(path, manifest):
     os.replace(tmp, path)
 
 
+def _redact_agent_argv(argv):
+    """Redact the split and equals forms of the sandbox credential option."""
+    saved = []
+    args = iter(argv)
+    for arg in args:
+        option, separator, _ = arg.partition("=")
+        if option.startswith("--k") and "--key-file".startswith(option):
+            saved.append(option + separator + "<credential>" if separator else option)
+            if not separator and next(args, None) is not None:
+                saved.append("<credential>")
+        else:
+            saved.append(arg)
+    return saved
+
+
 def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
                     violations, graded, verify_obj, verify_note, status, reason,
                     start_dt, end_dt, duration):
@@ -369,7 +388,7 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
     case = ctx["case"]
     agent = ctx["agent"]
     limits = case["limits"]
-    agent_record = {"name": agent["name"], "argv": agent["argv"],
+    agent_record = {"name": agent["name"], "argv": _redact_agent_argv(agent["argv"]),
                     "info": agent.get("info", {}),
                     "env_keys": sorted(agent.get("env", {}).keys())}
     if ctx.get("sandbox") is not None:
@@ -475,8 +494,14 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         run_dir / "agent.stdout", run_dir / "agent.stderr",
         limits["wall_seconds"], args.kill_grace)
 
-    ctx["sandbox"], _ = read_usage(run_dir / "sandbox.json")
-    if ctx["sandbox"] is not None:
+    sandbox, _ = read_usage(run_dir / "sandbox.json")
+    ctx["sandbox"] = sandbox
+    invocation = agent["argv"][1:]
+    is_sandbox = (invocation[:2] == ["-m", "bench.sandbox"]
+                  or bool(invocation and Path(invocation[0]).parts[-2:] == ("bench", "sandbox.py")))
+    if (sandbox or {}).get("candidate_started", not is_sandbox) is not True:
+        agent_result["started"] = False
+    if sandbox is not None:
         ctx["sandbox"]["runner_limits"] = {"verify_timeout_seconds": args.verify_timeout,
                                           "agent_kill_grace_seconds": args.kill_grace}
     if ctx["sandbox"] is not None and isinstance(ctx["sandbox"].get("files_sha256"), dict):
@@ -485,6 +510,11 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
             if path.is_file() and not path.is_symlink():
                 ctx["sandbox"]["files_sha256"][filename] = workspace.sha256_file(path)
     usage, usage_note = read_usage(run_dir / "usage.json")
+    if (sandbox or {}).get("client") == "codex":
+        measured = usage or {}
+        counts = (measured.get(key) for key in ("tool_calls", "output_tokens"))
+        if any(type(value) is not int or value < 0 for value in counts):
+            agent_result["budget_metrics_missing"] = True
     exceeded = budget_exceeded(usage, limits)
     after = workspace.snapshot(workspace_dir)
     changes = workspace.diff_snapshots(before, after)
@@ -517,7 +547,8 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
     verify_note = None
     gradable = (grading is not None and not integrity_failure
                 and agent_result.get("started") and not violations
-                and not agent_result.get("timed_out") and not exceeded)
+                and not agent_result.get("timed_out") and not exceeded
+                and not agent_result.get("budget_metrics_missing"))
     if gradable:
         workspace.apply_changes(workspace_dir, changes, grading)
         grade_invoked = True

@@ -119,7 +119,9 @@ class PreflightCase(unittest.TestCase):
 
     def docker(self, argv, **kwargs):
         self.events.append(("docker", list(argv)))
-        stdout = "ready 18888\n" if argv[:2] == ["docker", "logs"] else ""
+        stdout = {("network", "inspect"): '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{}]}}]'}.get(tuple(argv[1:3]), "")
+        if argv[:2] == ["docker", "logs"]:
+            stdout = "ready 18888\n"
         return subprocess.CompletedProcess(argv, 0, stdout, "")
 
     def popen(self, argv, **kwargs):
@@ -227,8 +229,9 @@ class NormalArgumentTests(PreflightCase):
         self.assertEqual(self.run_it(), 0)
         egress_src = str(Path(sandbox.__file__).with_name("egress.py").resolve())
         names = sandbox.names("r1")
-        self.assertEqual(self.events, [
-            ("docker", ["docker", "network", "create", "--internal", "aab-net-r1"]),
+        self.assertEqual(self.events[1][1][:4], ["docker", "network", "inspect", "aab-net-r1"])
+        self.assertEqual(self.events[:1] + self.events[2:], [
+            ("docker", sandbox.network_create_argv(names)),
             ("docker", sandbox.egress_argv(names, "egress:img", egress_src, str(self.key), UPSTREAM)),
             ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]),
             ("docker", ["docker", "logs", "aab-egress-r1"]),

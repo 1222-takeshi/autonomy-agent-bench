@@ -1,14 +1,15 @@
 import hashlib
 import io
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
-from bench import egress, report, sandbox
+from bench import egress, report, run, sandbox
 
 
 class CodexAdapterTest(unittest.TestCase):
@@ -89,11 +90,13 @@ class CodexAdapterTest(unittest.TestCase):
                 calls.append(argv)
                 if argv[1:3] == ["image", "inspect"]:
                     out = json.dumps([{"Id": image_ids[argv[-1]], "RepoDigests": []}])
+                elif argv[1:3] == ["network", "inspect"]:
+                    out = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{}]}}]'
                 elif argv[-1] == "--version":
                     out = "codex-cli 0.174.0\n"
                 else:
                     out = "ready 18888\n"
-                return SimpleNamespace(returncode=0, stdout=out, stderr="responses metrics 0 0\n")
+                return SimpleNamespace(returncode=0, stdout=out, stderr="responses metrics started\nresponses metrics 0 0\n")
 
             proc = Mock(stdout=['{"type":"turn.completed","usage":{"cached_input_tokens":0}}\n'])
             proc.wait.return_value = 0
@@ -113,11 +116,16 @@ class CodexAdapterTest(unittest.TestCase):
             self.assertEqual(saved["limits"]["output_tokens"], 128000)
             self.assertEqual(saved["limits"]["max_requests"], 200)
             self.assertNotIn(str(key_dir), json.dumps(saved))
+            self.assertIs(saved["candidate_started"], True)
             for path, checksum in saved["files_sha256"].items():
                 self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), checksum)
             self.assertTrue(any(path.endswith("/sandbox.py") for path in saved["files_sha256"]))
             self.assertTrue(any(path.endswith("/codex.py") for path in saved["files_sha256"]))
             self.assertEqual(json.loads((root / "usage.json").read_text())["cache_read_input_tokens"], 0)
+            proc.stdout = []
+            proc.wait.return_value = 125
+            self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 125)
+            self.assertIs(json.loads((root / "sandbox.json").read_text())["candidate_started"], False)
 
     def test_codex_transcript_cache_value_requires_matching_egress_usage(self):
         transcript = ['{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":12}}']
@@ -126,7 +134,7 @@ class CodexAdapterTest(unittest.TestCase):
             for upstream_cache, expected in [(12, 12), (None, None), (0, None)]:
                 with self.subTest(upstream_cache=upstream_cache):
                     metrics = [{"tool_calls": 3, "cache_read_input_tokens": upstream_cache}]
-                    sandbox._write_usage(usage, transcript, "codex", metrics)
+                    sandbox._write_usage(usage, transcript, "codex", metrics, metrics_complete=True)
                     saved = json.loads(usage.read_text())
                     self.assertEqual(saved["cache_read_input_tokens"], expected)
                     self.assertEqual(saved["tool_calls"], 3)
@@ -188,26 +196,67 @@ class ResponsesEgressTest(unittest.TestCase):
             credential.assert_not_called()
 
     def test_reloads_rotated_bearer_rebuilds_request_and_respects_budget(self):
-        handler = egress._responses_handler("model", "unused", 2, 10, 65536)
-        clients = [self.client(tools=[{"type": "function"}]) for _ in range(3)]
-        with patch.object(egress, "read_key", side_effect=("mock-first", "mock-second", "mock-second")), \
-                patch.object(egress.http.client, "HTTPSConnection") as connect:
-            upstream = connect.return_value
-            reply = upstream.getresponse.return_value
-            reply.status = 200
-            reply.headers.get_content_type.return_value = "text/event-stream"
-            reply.read1.side_effect = [b"data: first\n\n", b"", b"data: second\n\n", b""]
-            for client in clients:
-                handler(client)
-        self.assertEqual(connect.call_count, 2)
-        for call, expected in zip(upstream.request.call_args_list, ("mock-first", "mock-second")):
-            self.assertEqual(call.args, ("POST", "/v1/responses"))
-            headers = call.kwargs["headers"]
-            self.assertEqual(headers["Authorization"], "Bearer " + expected)
-            self.assertNotIn("OpenAI-Organization", headers)
-            self.assertIs(json.loads(call.kwargs["body"])["store"], False)
-        self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
-        self.assertIn(b"429", clients[2].sendall.call_args.args[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp) / "access-token"
+            replacement = Path(tmp) / "replacement"
+            handler = egress._responses_handler("model", key, 2, 10, 65536)
+            clients = [self.client(tools=[{"type": "function"}]) for _ in range(3)]
+            with patch.object(egress.http.client, "HTTPSConnection") as connect, \
+                    patch.object(egress, "_write_log"):
+                upstream = connect.return_value
+                reply = upstream.getresponse.return_value
+                reply.status = 200
+                reply.headers.get_content_type.return_value = "text/event-stream"
+                reply.read1.side_effect = [b"data: first\n\n", b"", b"data: second\n\n", b""]
+                for client, token in zip(clients, ("mock-first", "mock-second", "mock-third")):
+                    replacement.write_text(token)
+                    replacement.chmod(0o600)
+                    replacement.replace(key)
+                    handler(client)
+            self.assertEqual(connect.call_count, 2)
+            for call, expected in zip(upstream.request.call_args_list, ("mock-first", "mock-second")):
+                self.assertEqual(call.args, ("POST", "/v1/responses"))
+                headers = call.kwargs["headers"]
+                self.assertEqual(headers["Authorization"], "Bearer " + expected)
+                self.assertNotIn("OpenAI-Organization", headers)
+                self.assertIs(json.loads(call.kwargs["body"])["store"], False)
+            self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
+            self.assertIn(b"429", clients[2].sendall.call_args.args[0])
+
+    def test_rejects_replaced_credential_before_connecting(self):
+        for kind in ("permissions", "symlink", "fifo", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                key = root / "access-token"
+                key.write_text("mock-first")
+                key.chmod(0o600)
+                handler = egress._responses_handler("model", key, 1, 10, 65536)
+                replacement = root / "replacement"
+                if kind == "permissions":
+                    replacement.write_text("mock-unsafe")
+                    replacement.chmod(0o644)
+                elif kind == "symlink":
+                    replacement.symlink_to(key.with_name("target"))
+                    replacement.resolve().write_text("mock-target")
+                    replacement.resolve().chmod(0o600)
+                elif kind == "fifo":
+                    os.mkfifo(replacement, 0o600)
+                else:
+                    replacement.mkdir(mode=0o600)
+                    # 通常ファイルとの rename 競合を避け、ディレクトリを同じ名前に配置する。
+                    key.rename(root / "old-token")
+                replacement.replace(key)
+                client = self.client()
+                with patch.object(egress.http.client, "HTTPSConnection") as connect, \
+                        patch.object(egress, "_write_log") as log:
+                    # 旧実装の FIFO 読み取りがテストを停止させないよう監視する。
+                    with patch.object(Path, "read_text", return_value="mock-unsafe") as read_text:
+                        handler(client)
+                    read_text.assert_not_called()
+                connect.assert_not_called()
+                client.sendall.assert_called_once_with(egress.BAD_GATEWAY)
+                self.assertIn("credential_unavailable", str(log.call_args))
+                self.assertNotIn(str(key), str(log.call_args))
 
     def test_claude_upstream_attempt_uses_the_same_budget_gate(self):
         client = Mock()
@@ -229,20 +278,37 @@ class ResponsesEgressTest(unittest.TestCase):
             stream = b"".join(b"data: " + json.dumps(event).encode() + b"\r\n\r\n" for event in events)
             for offset in range(0, len(stream), 7):
                 metrics.feed(stream[offset:offset + 7])
-            log.assert_called_once_with("responses metrics 1 missing\n")
+            self.assertEqual(log.call_args_list, [call("responses tool observed\n"),
+                                                  call("responses metrics 1 missing\n")])
 
-    def test_incomplete_wire_metrics_are_not_reported_as_a_partial_total(self):
+    def test_incomplete_wire_metrics_preserve_observed_lower_bound(self):
         with patch.object(egress, "_write_log") as log:
             metrics = egress._ResponsesMetrics()
+            event = {"type": "response.output_item.done",
+                     "item": {"type": "function_call", "call_id": "observed"}}
+            metrics.feed(b"data: " + json.dumps(event).encode() + b"\n\n")
             metrics.feed(b'data: {"type":"response.output_item.done","item":')
             metrics.close()
             metrics.close()
-            log.assert_called_once_with("responses metrics unavailable\n")
-        with patch.object(sandbox.subprocess, "run") as docker:
-            docker.return_value = SimpleNamespace(
-                returncode=0, stdout="ready 18888\n",
-                stderr="responses metrics 2 5\nresponses metrics unavailable\n")
-            self.assertEqual(sandbox._codex_metrics(docker, "egress"), [])
+            self.assertEqual(log.call_args_list, [call("responses tool observed\n"),
+                                                  call("responses metrics unavailable 1\n")])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = Path(tmp) / "usage.json"
+            for tail in ("responses metrics unavailable 1\n", ""):
+                with self.subTest(tail=tail):
+                    docker = Mock(return_value=SimpleNamespace(
+                        returncode=0, stdout="ready 18888\n",
+                        stderr="responses metrics started\n" * 2
+                               + "responses tool observed\n" * 4 + "responses metrics 3 5\n" + tail))
+                    records, complete, observed = sandbox._codex_metrics(docker, "egress")
+                    sandbox._write_usage(usage, [], "codex", records,
+                                         metrics_complete=complete, observed=observed)
+                    saved = json.loads(usage.read_text())
+                    self.assertIsNone(saved["tool_calls"])
+                    self.assertEqual(saved["tool_calls_observed"], 4)
+                    self.assertEqual(run.budget_exceeded(
+                        saved, {"tool_calls": 2, "output_tokens": 20}), ["tool_calls"])
 
     def test_upstream_error_bodies_never_reach_the_candidate(self):
         handler = egress._responses_handler("model", "unused", 1, 10, 65536)

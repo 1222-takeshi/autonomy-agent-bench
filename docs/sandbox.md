@@ -8,7 +8,7 @@
 host ─ bench.run ─ bench.sandbox
                       │ docker
       ┌───────────────┴──────────────────────────────┐
-      │ network aab-net-<run>（--internal：外への経路なし） │
+      │ network aab-net-<run>（内部 bridge、isolated） │
       │   agent container ──http──> egress container ─┼─bridge─> モデルの endpoint
       │   （/work = workspace だけ）  （key を差し込む）   │
       └──────────────────────────────────────────────┘
@@ -50,7 +50,7 @@ agent 定義の `argv` を launcher にする。
 
 Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` だけを中継する。ヘッダーを組み直し、`store: false` を指定する。認証先からのリダイレクトやエラー本文は中継しない。
 
-`--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。
+`--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。比較する構成は上限と計数単位を揃える。ツール回数は、モデルからクライアントに渡る呼び出しを単位とする。
 
 ### endpoint と認証の組み合わせ
 
@@ -64,14 +64,14 @@ Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候�
 
 - `https` の endpoint では、egress が TLS で接続する。証明書とホスト名は image の CA で検証する。
 - agent の container が持つ認証情報は、どの組み合わせでもダミーの値だけ。
-  - `api-key` では `ANTHROPIC_API_KEY`、`oauth` では `CLAUDE_CODE_OAUTH_TOKEN` にダミーを入れる。
+  - Claude Code は `api-key` で `ANTHROPIC_API_KEY`、`oauth` で `CLAUDE_CODE_OAUTH_TOKEN` を使う。Codex は両方の認証方式で `AAB_CODEX_TOKEN` を使う。
   - egress が、受け取った `Authorization` と `x-api-key` を捨て、`--auth-style` の形で本物を差し込む。
 
 #### ChatGPT プランのトークン準備
 
 1. 承認済みのベンチ専用 OAuth クライアントで [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) を実行し、対象ワークスペースのプラン利用許可と `chatgpt.tokens.use.direct` スコープを確認する。
 2. egress の UID 1000 が読める専用ディレクトリ（`0700`）に、アクセストークン単体を `access-token`（`0600`）として用意する。このディレクトリにはegress に渡す access token ファイルだけを置き、候補の workspace とリポジトリの外に保管する。標準 CLI の認証キャッシュ `auth.json`、ID token、refresh token は承認済み OAuth クライアント側で管理する。
-3. アクセストークンは有効期限の前に OAuth クライアント側で[更新](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#refreshing-tokens)し、同じディレクトリ内で `access-token` を原子的に差し替える。egress は読み取り専用でディレクトリをマウントし、リクエストごとに最新のトークンを読む。候補の実行中もこの手順で更新できる。
+3. アクセストークンは有効期限の前に OAuth クライアント側で[更新](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#refreshing-tokens)し、同じディレクトリ内で `access-token` を原子的に差し替える。egress は読み取り専用でディレクトリをマウントし、リクエストごとにシンボリックリンクを拒否し、開いた対象が権限 `0600` の通常ファイルであることを確認して読む。候補の実行中もこの手順で更新できる。
 4. 本計測の前に承認済みアカウントでモデルの利用権限と隔離経路を確認する。ChatGPT プランの対象はアカウント・ワークスペースに依存する。API key を使う場合は `--client-auth api-key` とし、単体の `0600` のファイルを指定する。API 課金とモデル権限は別途確認する。
 
 [OpenAI の Responses 利用手順](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)では、プラン用 OAuth トークンの送信先に公開 API を指定する。標準 CLI の ChatGPT backend とその `auth.json` はこの経路で使わない。
@@ -80,7 +80,7 @@ Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候�
 
 | 対象 | 設定 |
 |---|---|
-| 通信 | agent は `--internal` のネットワークだけに属する。名前解決もインターネットも Tailscale も届かない。出口は `egress:18888` だけで、その先は `--endpoint` の 1 か所に固定 |
+| 通信 | agent は `--internal` と IPv4・IPv6 の `isolated` gateway mode を指定した bridge のみに属する。ホスト側 bridge にアドレスを割り当てず、出口は `egress:18888` に限定する。接続先は `--endpoint` の 1 か所に固定する。Docker Engine 28 以降が必要。内部分離とゲートウェイアドレスの未割り当てを確認できなければ起動を中止する。[Docker gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes) |
 | key | 本物の key は egress の container だけが読み取り専用で持つ。agent はダミーの key を送り、egress が差し替える。ログにも agent にも key は出ない |
 | 中継の制限 | origin-form の HTTP/1.x だけを通す。1 接続 1 リクエストで、`TRACE`・`CONNECT` などは拒否する。同時接続は共通のリクエスト予算を適用する経路では 4 まで。従来の Claude Code 経路は 64 まで |
 | ファイル | agent に mount するのは workspace（`/work`）と、読み取り専用のプロンプトだけ。host のホーム、非公開の cache、他の run は見えない。Docker CLI が設定からコンテナへ自動注入するプロキシ環境変数は空に固定 |
@@ -102,7 +102,7 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 container の中のファイルからは書き換えられない。
 - Claude Code は `tool_use` を数え、最後の `result.usage.cache_read_input_tokens` を転記する。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
-- Codex の tool 回数は、完了した Responses の function/custom 呼び出しを ID ごとに数える。egress はレスポンスごとの件数とキャッシュ読取数だけを `usage.json` の `egress_responses` に残す。Code Mode 内部で実行する個別のシェル操作とは異なる。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
+- Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。egress はレスポンスごとの件数とキャッシュ読取数を記録する。SSE が不完全な場合は `tool_calls` を `null` にし、確認できた件数を `tool_calls_observed` に記録する。超過を確認できた試行は予算超過として記録する。予算内か確認できない試行は採点せず `infra_error` とする。Code Mode 内部で実行する個別のシェル操作とは異なる。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
 
 ## 残る限界
 

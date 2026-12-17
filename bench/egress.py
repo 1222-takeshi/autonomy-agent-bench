@@ -10,12 +10,14 @@ import argparse
 import http.client
 import io
 import json
+import os
 import re
 import selectors
 import ssl
 import signal
 import socket
 import socketserver
+import stat
 import sys
 import threading
 import time
@@ -103,15 +105,23 @@ def parse_route(spec):
     return (listen_port, host, upstream_port)
 
 
-def read_key(path):
+def read_key(path, *, private=False):
     """Return the stripped key text read from ``path``.
 
     Raises ``UsageError("key file missing or empty")`` on any read failure or
     content that is empty after stripping; the key text never appears in a
-    message.
+    message. With private=True, validate the opened file before reading it.
     """
     try:
-        text = Path(path).read_text(encoding="latin-1")
+        if private:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, encoding="latin-1") as handle:
+                mode = os.fstat(handle.fileno()).st_mode
+                if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
+                    raise UsageError("key file must be a regular file with mode 600")
+                text = handle.read()
+        else:
+            text = Path(path).read_text(encoding="latin-1")
     except (OSError, ValueError):
         raise UsageError("key file missing or empty")
     stripped = text.strip()
@@ -468,7 +478,7 @@ class _ResponsesMetrics:
     def close(self):
         if not self.finished:
             self.finished = True
-            _write_log("responses metrics unavailable\n")
+            _write_log("responses metrics unavailable %d\n" % len(self.calls))
 
     def _event(self, data):
         try:
@@ -483,17 +493,16 @@ class _ResponsesMetrics:
             self._tool(event.get("item"))
         elif event.get("type") == "response.completed":
             response = event.get("response")
-            details = None
-            if isinstance(response, dict):
-                output = response.get("output")
-                if isinstance(output, list):
-                    for item in output:
-                        self._tool(item)
-                usage = response.get("usage")
-                if isinstance(usage, dict):
-                    details = usage.get("input_tokens_details")
-            if self.finished:
+            output = response.get("output") if isinstance(response, dict) else None
+            if not isinstance(output, list):
+                self.close()
                 return
+            for item in output:
+                self._tool(item)
+                if self.finished:
+                    return
+            usage = response.get("usage")
+            details = usage.get("input_tokens_details") if isinstance(usage, dict) else None
             cached = details.get("cached_tokens") if isinstance(details, dict) else None
             cache_count = str(cached) if type(cached) is int and 0 <= cached < 10 ** 12 else "missing"
             _write_log("responses metrics %d %s\n" % (len(self.calls), cache_count))
@@ -502,10 +511,11 @@ class _ResponsesMetrics:
     def _tool(self, item):
         if isinstance(item, dict) and item.get("type") in ("function_call", "custom_tool_call"):
             call_id = item.get("call_id")
-            if isinstance(call_id, str) and call_id:
-                self.calls.add(call_id)
-            else:
+            if not isinstance(call_id, str) or not call_id:
                 self.close()
+            elif call_id not in self.calls:
+                self.calls.add(call_id)
+                _write_log("responses tool observed\n")
 
 
 def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes):
@@ -519,7 +529,7 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
             _respond(client, BAD_REQUEST)
             return
         try:
-            key = read_key(key_file)
+            key = read_key(key_file, private=True)
             if not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", key):
                 raise UsageError("invalid bearer credential")
         except UsageError:
@@ -552,6 +562,7 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
             _respond(client, BAD_GATEWAY)
             return
         metrics = _ResponsesMetrics()
+        _write_log("responses metrics started\n")
         try:
             client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
             while chunk := response.read1(CHUNK_SIZE):
@@ -717,7 +728,7 @@ def main(argv=None):
                     or https_routes[0][1:] != ("api.openai.com", 443)
                     or args.auth_style != "bearer" or args.request_limit is None):
                 raise UsageError("OpenAI requires one fixed HTTPS Responses route with bearer auth")
-        key = read_key(args.key_file) if args.key_file else None
+        key = read_key(args.key_file, private=bool(args.openai_model)) if args.key_file else None
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2

@@ -41,13 +41,19 @@ if mode in ("fixer", "overbudget", "junk"):
     usage(5000 if mode == "overbudget" else 10)
 if mode == "junk":
     os.makedirs("build/x"); open("build/x/obj.o", "w").write("junk")
-elif mode == "sandbox_sidecar":
+elif mode.startswith("sandbox_"):
     fix()
     print('{"type":"turn.completed","usage":{"cached_input_tokens":17}}')
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
-        json.dump({"client": "codex", "cache_read_input_tokens": 17}, file)
+        tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
+        usage = {"client": "codex", "cache_read_input_tokens": 17,
+                 "output_tokens": 5, "tool_calls": tool_calls}
+        if tool_calls is None:
+            usage["tool_calls_observed"] = 11 if mode == "sandbox_budget" else 2
+        json.dump(usage, file)
     with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
-        json.dump({"client": "codex", "client_version": "0.174.0", "files_sha256": {}}, file)
+        json.dump({"client": "codex", "client_version": "0.174.0", "files_sha256": {},
+                   "candidate_started": mode != "sandbox_start_failed"}, file)
 elif mode == "outside":
     open("src/pkg/CMakeLists.txt", "a").write("# evil\n")
 elif mode == "symlink":
@@ -341,6 +347,54 @@ class CliOutcomes(RunnerCase):
         self.assertEqual(sandbox["runner_limits"], {"verify_timeout_seconds": 30, "agent_kill_grace_seconds": 7})
         for name in ("agent.stdout", "agent.stderr", "usage.json"):
             self.assertEqual(sandbox["files_sha256"][name], sha(self.run_dir / name))
+
+    def test_candidate_preflight_failure_is_ungraded_in_final_manifest(self):
+        self.assertEqual(self.cli("sandbox_start_failed"), 3)
+        record = self.record()
+        self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                         ("infra_error", "agent_start_failed", False))
+        self.assertFalse(record["agent_result"]["started"])
+        self.assertFalse(self.verify_called())
+
+    def test_recognized_sandbox_without_evidence_is_ungraded(self):
+        path = self.tmp / "sandbox.json"
+        path.write_text(json.dumps({
+            "name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"],
+        }))
+        result = {"started": True, "timed_out": False, "exit_code": 2}
+        with mock.patch.object(run, "run_agent", return_value=result):
+            self.assertEqual(self.cli(agent=path), 3)
+        self.assertEqual(self.record()["status_reason"], "agent_start_failed")
+        self.assertFalse(self.verify_called())
+
+    def test_incomplete_budget_metrics_are_ungraded_but_preserve_violations(self):
+        for mode, code, status, reason, exceeded in (
+            ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
+            ("sandbox_incomplete", 3, "infra_error", "budget_metrics_missing", []),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.cli(mode, run_id=mode), code)
+                record = self.record()
+                self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                                 (status, reason, False))
+                self.assertEqual(record["budget_exceeded"], exceeded)
+                self.assertFalse(self.verify_called())
+
+    def test_final_manifest_redacts_key_file_argument_without_changing_launch(self):
+        for args in (["--key-file", "fixture-credential-path"],
+                     ["--key-file=fixture-credential-path"], ["--key=fixture-credential-path"]):
+            with self.subTest(args=args):
+                path = self.agent_file("fixer")
+                original = json.loads(path.read_text())
+                original["argv"].extend(args)
+                path.write_text(json.dumps(original))
+                with mock.patch.object(run, "run_agent", wraps=run.run_agent) as launch:
+                    self.assertEqual(self.cli(agent=path, run_id="r" + args[0].split("=")[0] +
+                                              str(len(args))), 0)
+                self.assertEqual(launch.call_args.args[0], original["argv"])
+                manifest = (self.run_dir / "run.json").read_text()
+                self.assertNotIn("fixture-credential-path", manifest)
+                self.assertIn("<credential>", manifest)
 
     def test_fixer_passes_with_complete_manifest(self):
         with mock.patch.dict(os.environ, {"RUNNER_TEST_SECRET": "leak-me"}):
