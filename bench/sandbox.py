@@ -21,7 +21,7 @@ else:
     import codex
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 RULES_VERSION = 1
 EGRESS_PORT = 18888
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
@@ -173,8 +173,10 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         extra.extend(("--request-limit", str(request_limit), "--max-connections", "4"))
     if openai_model is not None:
         extra.extend(("--openai-model", openai_model))
+    else:
+        extra.append("--measure-messages")
     return [
-        "docker", "run", "-d", *([] if openai_model is not None else ["--rm"]),
+        "docker", "run", "-d",
         "--name", names["egress"],
         "--network", names["network"],
         "--network-alias", "egress",
@@ -312,10 +314,10 @@ def network_create_argv(names):
 
 
 def teardown_argvs(names):
-    """Return the teardown commands: kill agent, kill egress, remove network."""
+    """Return the teardown commands, removing the credential holder first."""
     return [
-        ["docker", "rm", "-f", names["agent"]],
         ["docker", "rm", "-f", names["egress"]],
+        ["docker", "rm", "-f", names["agent"]],
         ["docker", "network", "rm", names["network"]],
     ]
 
@@ -328,18 +330,17 @@ def _docker(docker, argv, timeout):
         return 1
 
 
-def cleanup_after_timeout(docker, names_obj):
-    """Clean this run even if the runner had to kill the launcher."""
+def cleanup(docker, names_obj):
+    """Remove run resources and verify absence when removal gives no confirmation."""
     success = True
-    agent, egress, network = teardown_argvs(names_obj)
-    # 認証をマウントしたコンテナを先に撤去する。
-    for command in (egress, agent, network):
+    commands = teardown_argvs(names_obj)
+    for command in commands:
         if _docker(docker, command, 10) == 0:
             continue
         if _docker(docker, command, 10) == 0:
             continue
         # 正常に片付け済みの場合も Docker は rm に非ゼロを返す。
-        kind = "network" if command is network else "container"
+        kind = "network" if command[1] == "network" else "container"
         name = command[-1]
         name_format = "{{.Names}}" if kind == "container" else "{{.Name}}"
         query = ["docker", kind, "ls", "--filter", "name=" + name, "--format", name_format]
@@ -623,50 +624,58 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             transcript = []
         finally:
             try:
-                if proc is not None and client == "codex":
+                if proc is not None:
                     # egress を止めてから読み、集計後に別の上流試行が始まるのを防ぐ。
                     name = names_obj["egress"]
                     if _docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0:
-                        metrics, metrics_complete, observed = _codex_metrics(docker, name)
+                        prefix = "responses" if client == "codex" else "messages"
+                        metrics, metrics_complete, observed = _egress_metrics(docker, name, prefix)
             finally:
-                for command in teardown_argvs(names_obj):
-                    _docker(docker, command, 60)
+                cleanup_verified = cleanup(docker, names_obj)
+                if manifest_file:
+                    evidence["sandbox_cleanup_verified"] = cleanup_verified
+                    _write_json(manifest_file, evidence)
         _write_usage(usage_file, transcript, client, metrics,
                      metrics_complete=metrics_complete, observed=observed)
-        return code
+        return code if cleanup_verified else 3
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
 
 
-def _codex_metrics(docker, name):
+def _egress_metrics(docker, name, prefix):
     """Collect numeric records and check that every upstream attempt completed."""
     try:
         result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return [], False, 0
     metrics = []
+    totals = []
     opened = observed = 0
     lines = ((result.stdout or "") + "\n" + (getattr(result, "stderr", None) or "")).splitlines()
     for line in lines:
-        if line == "responses metrics started":
+        if line == prefix + " metrics started":
             opened += 1
-        if line == "responses tool observed":
+        if line == prefix + " tool observed":
             observed += 1
+        total = re.fullmatch(r"egress attempts ([0-9]{1,12})", line)
+        if total:
+            totals.append(int(total[1]))
         match = re.fullmatch(
-            r"responses metrics( partial)? ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
+            prefix + r" metrics( partial)? ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
         if match:
             metrics.append({"tool_calls": int(match[2]),
                             "cache_read_input_tokens": None if match[3] == "missing" else int(match[3]),
                             "output_tokens": None if match[4] == "missing" else int(match[4])})
             if match[1]:
                 metrics[-1]["incomplete"] = True
-        partial = re.fullmatch(r"responses metrics unavailable ([0-9]{1,12})", line)
+        partial = re.fullmatch(prefix + r" metrics unavailable ([0-9]{1,12})", line)
         if partial:
             metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None, "output_tokens": None,
                             "incomplete": True})
     recorded = sum(item["tool_calls"] for item in metrics)
-    complete = (result.returncode == 0 and opened > 0 and opened == len(metrics) and recorded == observed
+    complete = (result.returncode == 0 and totals == [opened] and opened > 0
+                and opened == len(metrics) and recorded == observed
                 and not any(item.get("incomplete") for item in metrics))
     # 開いたままの SSE でも、重複排除済みの観測件数はログに残る。
     return metrics, complete, max(observed, recorded)
@@ -676,24 +685,25 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
                  metrics_complete=False, observed=0):
     """Atomically write the usage document: ``parse_transcript`` plus metadata."""
     doc = parse_transcript(transcript, client)
+    doc["egress_responses"] = metrics
+    outputs = [item.get("output_tokens") for item in metrics]
+    measured = [count for count in outputs if type(count) is int and count >= 0]
+    doc["output_tokens"] = None
+    if metrics_complete and measured and len(measured) == len(outputs):
+        doc["output_tokens"] = sum(measured)
+    elif measured:
+        doc["output_tokens_observed"] = sum(measured)
+    doc["tool_calls"] = None
+    if metrics_complete:
+        doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
+    elif observed or metrics:
+        doc["tool_calls_observed"] = observed
     if client == "codex":
-        doc["egress_responses"] = metrics
-        outputs = [item.get("output_tokens") for item in metrics]
-        measured = [count for count in outputs if type(count) is int and count >= 0]
-        doc["output_tokens"] = None
-        if metrics_complete and measured and len(measured) == len(outputs):
-            doc["output_tokens"] = sum(measured)
-        elif measured:
-            doc["output_tokens_observed"] = sum(measured)
-        if metrics_complete:
-            doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
-        elif observed or metrics:
-            doc["tool_calls_observed"] = observed
         cached = [item["cache_read_input_tokens"] for item in metrics]
         if not metrics_complete or not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
             doc["cache_read_input_tokens"] = None
     doc["schema_version"] = SCHEMA_VERSION
-    doc["source"] = "transcript+egress" if client == "codex" else "transcript"
+    doc["source"] = "transcript+egress"
     doc["client"] = client
     _write_json(usage_file, doc)
 

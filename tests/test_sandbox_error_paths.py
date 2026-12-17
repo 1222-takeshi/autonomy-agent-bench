@@ -28,11 +28,12 @@ KEY_TEXT = "key-file-secret-0123456789"  # public-check: allow token
 ENDPOINT = "http://192.0.2.10:18888"
 LOGS = ("docker", "logs")
 READY = "ready 18888\n"
-TEARDOWN = [["docker", "rm", "-f", "aab-agent-r1"], ["docker", "rm", "-f", "aab-egress-r1"],
+TEARDOWN = [["docker", "rm", "-f", "aab-egress-r1"], ["docker", "rm", "-f", "aab-agent-r1"],
             ["docker", "network", "rm", "aab-net-r1"]]
 EMPTY = {"output_tokens": None, "input_tokens": None, "cache_read_input_tokens": None, "tool_calls": 0, "num_turns": None,
          "result_subtype": None, "is_error": None, "transcript_lines": 0}
-NO_USAGE = dict(EMPTY, schema_version=1, source="transcript", client="claude-code")
+NO_USAGE = dict(EMPTY, tool_calls=None, egress_responses=[], schema_version=2,
+                source="transcript+egress", client="claude-code")
 SPAWN_FAILURES = (OSError("docker is not installed"), FileNotFoundError(2, "No such file", "docker"),
                   subprocess.TimeoutExpired(["docker"], 120))
 
@@ -137,11 +138,11 @@ class EgressPollFailureTests(SandboxErrorCase):
         self.outcomes[LOGS] = [OSError("docker gone"), subprocess.TimeoutExpired(list(LOGS), 10),
                                "starting\n", READY]
         self.assertEqual(self.run_it([RESULT], code=0), 0)
-        self.assertEqual(self.log_polls(), 4)
+        self.assertEqual(self.log_polls(), 5)
         self.assertEqual(self.sleep.call_args_list, [mock.call(1)] * 3)
         self.assertEqual(len(self.popens), 1)
         self.assertEqual(self.out.getvalue(), RESULT)
-        self.assertEqual(json.loads(self.usage.read_text())["output_tokens"], 50)
+        self.assertIsNone(json.loads(self.usage.read_text())["output_tokens"])
 
     def test_a_poll_that_always_fails_ends_in_exit_3_after_15_attempts(self):
         for failure in SPAWN_FAILURES:
@@ -160,13 +161,13 @@ class EgressPollFailureTests(SandboxErrorCase):
     def test_the_ready_line_may_follow_other_log_lines(self):
         self.outcomes[LOGS] = ["pulling image\nlistening\n" + READY]
         self.assertEqual(self.run_it([RESULT]), 0)
-        self.assertEqual(self.log_polls(), 1)
+        self.assertEqual(self.log_polls(), 2)
         self.assertEqual(len(self.popens), 1)
 
     def test_a_ready_line_on_the_last_attempt_still_counts(self):
         self.outcomes[LOGS] = [OSError("docker gone")] * 14 + [READY]
         self.assertEqual(self.run_it([RESULT]), 0)
-        self.assertEqual(self.log_polls(), 15)
+        self.assertEqual(self.log_polls(), 16)
         self.assertEqual(len(self.popens), 1)
 
 
@@ -235,7 +236,7 @@ class EarlySignalTests(SandboxErrorCase):
                 self.assertEqual([argv for argv in self.events if argv[:2] == ["docker", "kill"]], [])
                 self.assertEqual(self.events[0][:3], ["docker", "network", "create"])
                 self.assertEqual(self.events[-3:], TEARDOWN)
-                self.assertEqual(json.loads(self.usage.read_text())["source"], "transcript")
+                self.assertEqual(json.loads(self.usage.read_text())["source"], "transcript+egress")
 
 
 class HandlerRestoreTests(SandboxErrorCase):

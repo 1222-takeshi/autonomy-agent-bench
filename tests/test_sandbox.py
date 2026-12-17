@@ -40,7 +40,7 @@ SCRIPT = ('exec claude -p "$(cat /run/task/PROMPT.md)" --model "$0" --output-for
           '--max-turns "$1" --permission-mode acceptEdits --allowedTools "$2" --disallowedTools "$3" "$4" '
           '--strict-mcp-config --no-session-persistence')
 TOOL = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
-TEARDOWN = [["docker", "rm", "-f", "aab-agent-r1"], ["docker", "rm", "-f", "aab-egress-r1"],
+TEARDOWN = [["docker", "rm", "-f", "aab-egress-r1"], ["docker", "rm", "-f", "aab-agent-r1"],
             ["docker", "network", "rm", "aab-net-r1"]]
 EMPTY = {"output_tokens": None, "input_tokens": None, "cache_read_input_tokens": None, "tool_calls": 0, "num_turns": None,
          "result_subtype": None, "is_error": None, "transcript_lines": 0}
@@ -63,7 +63,7 @@ def result(**changes):
 
 class PureFunctionTests(unittest.TestCase):
     def test_constants(self):
-        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (1, 18888))
+        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (2, 18888))
         self.assertEqual((sandbox.DUMMY_KEY, sandbox.AGENT_TOOLS), (DUMMY_KEY, TOOLS))
         self.assertEqual(tuple(sandbox.DENIED_TOOLS), ("WebFetch", "WebSearch"))
         self.assertTrue(issubclass(sandbox.UsageError, Exception))
@@ -127,20 +127,20 @@ class PureFunctionTests(unittest.TestCase):
     def test_egress_argv_exact(self):
         argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token", UPSTREAM)
         self.assertEqual(argv, [
-            "docker", "run", "-d", "--rm", "--name", "aab-egress-r1", "--network", "aab-net-r1",
+            "docker", "run", "-d", "--name", "aab-egress-r1", "--network", "aab-net-r1",
             "--network-alias", "egress", "--user", "1000:1000", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--read-only", "--pids-limit", "64", "--memory", "256m",
             "--mount", "type=bind,source=/opt/bench/egress.py,target=/opt/egress.py,readonly",
             "--mount", "type=bind,source=/run/keys/token,target=/run/egress/key,readonly",
             "egress:img", "python3", "/opt/egress.py", "--bind", "0.0.0.0",
-            "--http", "18888=192.0.2.10:18888", "--key-file", "/run/egress/key", "--auth-style", "both"])
+            "--http", "18888=192.0.2.10:18888", "--key-file", "/run/egress/key", "--auth-style", "both", "--measure-messages"])
 
     def test_egress_argv_https_with_x_api_key_style(self):
         argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token",
                                    HTTPS_UPSTREAM, "x-api-key")
         self.assertEqual(argv[argv.index("python3"):], [
             "python3", "/opt/egress.py", "--bind", "0.0.0.0", "--https", "18888=api.anthropic.com:443",
-            "--key-file", "/run/egress/key", "--auth-style", "x-api-key"])
+            "--key-file", "/run/egress/key", "--auth-style", "x-api-key", "--measure-messages"])
         self.assertNotIn("--http", argv)
         self.assertNotIn("--ca-file", argv)
 
@@ -448,7 +448,7 @@ class RunSandboxTests(RunSandboxCase):
     def test_success_runs_steps_in_order_then_tears_down(self):
         self.assertEqual(self.run_it([result()], 0), 0)
         seq = self.seq()
-        self.assertEqual(len(seq), 9)
+        self.assertEqual(len(seq), 11)
         self.assertEqual(seq[0], ("docker", [
             "docker", "network", "create", "--driver", "bridge", "--internal",
             "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
@@ -463,11 +463,13 @@ class RunSandboxTests(RunSandboxCase):
         self.assertEqual(egress, sandbox.egress_argv(NAMES, "egress:img", source, str(self.key), UPSTREAM))
         self.assertEqual(seq[3], ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]))
         self.assertEqual(seq[4], ("docker", ["docker", "logs", "aab-egress-r1"]))
-        logs_kw = [kw for kind, argv, kw in self.events if argv == ["docker", "logs", "aab-egress-r1"]]
+        logs_kw = [kw for kind, argv, kw in self.events if argv == ["docker", "logs", "aab-egress-r1"] and kw["timeout"] == 10]
         self.assertTrue(logs_kw and all(kw.get("timeout") == 10 for kw in logs_kw), logs_kw)
         agent = sandbox.agent_argv(NAMES, "agent:img", str(self.workspace), str(self.prompt), "m-1", 200, "8g", "4")
         self.assertEqual(seq[5], ("popen", agent))
-        self.assertEqual(seq[6:], [("docker", argv) for argv in TEARDOWN])
+        self.assertEqual(seq[6:8], [("docker", ["docker", "stop", "--time", "2", NAMES["egress"]]),
+                                    ("docker", ["docker", "logs", NAMES["egress"]])])
+        self.assertEqual(seq[8:], [("docker", argv) for argv in TEARDOWN])
 
     def test_gateway_address_aborts_before_starting_containers(self):
         self.network_inspect = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{"Gateway": "192.0.2.1"}]}}]'
@@ -554,16 +556,16 @@ class RunSandboxTests(RunSandboxCase):
         self.assertEqual(kw.get("stdout"), subprocess.PIPE)
         self.assertIsNone(kw.get("stderr"))
 
-    def test_teardown_commands_use_a_60_second_timeout(self):
+    def test_teardown_commands_use_a_bounded_timeout(self):
         self.run_it([result()])
         for kind, argv, kw in self.events:
             if kind == "docker" and argv in TEARDOWN:
-                self.assertEqual(kw.get("timeout"), 60, argv)
+                self.assertEqual(kw.get("timeout"), 10, argv)
 
     def test_logs_are_polled_until_ready(self):
         self.logs = ["", "starting\n", "ready 18888\n"]
         self.assertEqual(self.run_it([result()]), 0)
-        self.assertEqual(self.docker_calls().count(["docker", "logs", "aab-egress-r1"]), 3)
+        self.assertEqual(self.docker_calls().count(["docker", "logs", "aab-egress-r1"]), 4)
         self.assertIn("popen", [kind for kind, _ in self.seq()])
 
     def test_agent_stdout_is_copied_to_out(self):
@@ -571,12 +573,15 @@ class RunSandboxTests(RunSandboxCase):
         self.run_it(lines)
         self.assertEqual(self.out.getvalue(), "".join(lines))
 
-    def test_usage_file_is_written_from_the_transcript(self):
+    def test_usage_file_combines_transcript_and_egress(self):
+        self.logs = ["ready 18888\n", "messages metrics started\nmessages tool observed\n"
+                     "messages metrics 1 0 70\negress attempts 1\n"]
         lines = [line({"type": "system"}), assistant(TOOL, TOOL), "noise\n", result()]
         self.assertEqual(self.run_it(lines), 0)
         self.assertEqual(self.usage_doc(), {
-            "output_tokens": 50, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 2, "num_turns": 3, "result_subtype": "success",
-            "is_error": False, "transcript_lines": 3, "schema_version": 1, "source": "transcript",
+            "output_tokens": 70, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 1, "num_turns": 3, "result_subtype": "success",
+            "is_error": False, "transcript_lines": 3, "schema_version": 2, "source": "transcript+egress",
+            "egress_responses": [{"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": 70}],
             "client": "claude-code"})
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 
@@ -584,8 +589,8 @@ class RunSandboxTests(RunSandboxCase):
         self.assertEqual(self.run_it([assistant(TOOL), "boom\n"], code=7), 7)
         self.assert_torn_down()
         doc = self.usage_doc()
-        self.assertEqual((doc["tool_calls"], doc["transcript_lines"], doc["output_tokens"]), (1, 1, None))
-        self.assertEqual((doc["schema_version"], doc["source"], doc["client"]), (1, "transcript", "claude-code"))
+        self.assertEqual((doc["tool_calls"], doc["transcript_lines"], doc["output_tokens"]), (None, 1, None))
+        self.assertEqual((doc["schema_version"], doc["source"], doc["client"]), (2, "transcript+egress", "claude-code"))
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 
     def test_setup_failures_return_3_without_starting_the_agent(self):
@@ -610,13 +615,20 @@ class RunSandboxTests(RunSandboxCase):
         self.run_it([result()])
         self.assertEqual(self.docker_calls().count(["docker", "logs", "aab-egress-r1"]), 15)
 
-    def test_teardown_failures_are_ignored(self):
-        self.docker_failures = {("docker", "rm", "-f", "aab-agent-r1"): 1,
-                     ("docker", "rm", "-f", "aab-egress-r1"): OSError("gone"),
-                     ("docker", "network", "rm"): subprocess.TimeoutExpired(["docker"], 60)}
-        self.assertEqual(self.run_it([result()], code=0), 0)
-        self.assertEqual(self.docker_calls()[-3:], TEARDOWN)
-        self.assertEqual(self.usage_doc()["output_tokens"], 50)
+    def test_cleanup_failure_returns_infrastructure_error_and_is_recorded(self):
+        manifest = self.usage.with_name("sandbox.json")
+        self.env["BENCH_SANDBOX_FILE"] = str(manifest)
+        self.docker_failures = {
+            ("docker", "rm", "-f", "aab-egress-r1"): OSError("gone"),
+            ("docker", "container", "ls"): 1,
+        }
+        with mock.patch.object(sandbox, "_inspect_image", return_value={"id": "image"}), \
+                mock.patch.object(sandbox, "_client_version", return_value="1"), \
+                mock.patch.object(sandbox, "_snapshot_sources", return_value={}):
+            self.assertEqual(self.run_it([result()], code=0), 3)
+        self.assertIs(json.loads(manifest.read_text())["sandbox_cleanup_verified"], False)
+        self.assertEqual(self.docker_calls().count(TEARDOWN[0]), 2)
+        self.assertIn(TEARDOWN[-1], self.docker_calls())
 
     def test_loose_key_file_raises_before_any_docker_call(self):
         for mode in (0o644, 0o660, 0o666):
@@ -652,12 +664,12 @@ class RunSandboxTests(RunSandboxCase):
 
 
 class SignalTests(RunSandboxCase):
-    def test_cleanup_after_timeout_reports_an_egress_that_still_exists(self):
+    def test_cleanup_reports_an_egress_that_still_exists(self):
         names = sandbox.names("r1")
         for remaining, success in (("", True), ("aab-egress-r1-copy\n", True), ("aab-egress-r1\n", False)):
             with self.subTest(remaining=remaining):
                 def docker(argv, **kwargs):
-                    if argv == TEARDOWN[1]:
+                    if argv == TEARDOWN[0]:
                         return subprocess.CompletedProcess(argv, 1, "", "")
                     if argv[:3] == ["docker", "container", "ls"]:
                         self.assertIn("name=aab-egress-r1", argv)
@@ -666,11 +678,11 @@ class SignalTests(RunSandboxCase):
                     return subprocess.CompletedProcess(argv, 0, "", "")
 
                 monitor = mock.Mock(side_effect=docker)
-                self.assertEqual(sandbox.cleanup_after_timeout(monitor, names), success)
+                self.assertEqual(sandbox.cleanup(monitor, names), success)
                 self.assertEqual([entry.args[0] for entry in monitor.call_args_list[:2]],
-                                 [TEARDOWN[1], TEARDOWN[1]])
+                                 [TEARDOWN[0], TEARDOWN[0]])
                 self.assertEqual([entry.args[0] for entry in monitor.call_args_list[-2:]],
-                                 [TEARDOWN[0], TEARDOWN[2]])
+                                 [TEARDOWN[1], TEARDOWN[2]])
 
     def test_sigterm_during_egress_readiness_prevents_candidate_start(self):
         def docker(argv, **kwargs):
@@ -703,7 +715,7 @@ class SignalTests(RunSandboxCase):
                 first_teardown = [i for i, (_, argv, _) in enumerate(self.events) if argv == TEARDOWN[0]][0]
                 self.assertTrue(popen_at < kills[0] < first_teardown)
                 self.assertEqual(self.docker_calls()[-3:], TEARDOWN)
-                self.assertEqual(self.usage_doc()["source"], "transcript")
+                self.assertEqual(self.usage_doc()["source"], "transcript+egress")
 
 
 class MainTests(unittest.TestCase):

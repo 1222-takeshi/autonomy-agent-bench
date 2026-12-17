@@ -519,9 +519,11 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
 
     sandbox, _ = read_usage(run_dir / "sandbox.json")
     measured_sandbox = (sandbox or {}).get("sandbox_id") == sandbox_id
-    if agent_result.get("timed_out") and (is_sandbox or measured_sandbox):
+    cleanup_verified = (sandbox or {}).get("sandbox_cleanup_verified")
+    if (is_sandbox or measured_sandbox) and cleanup_verified is not True:
         docker = partial(subprocess.run, cwd=workspace_dir, env=env)
-        if not sandbox_launcher.cleanup_after_timeout(docker, sandbox_launcher.names(sandbox_id)):
+        verified = sandbox_launcher.cleanup(docker, sandbox_launcher.names(sandbox_id))
+        if cleanup_verified is False or not verified:
             agent_result["sandbox_cleanup_failed"] = True
 
     _record_sandbox(ctx, sandbox, args)
@@ -532,14 +534,15 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     client = (sandbox or {}).get("client")
     if is_sandbox or measured_sandbox or client in sandbox_launcher.CLIENTS:
         measured = usage or {}
-        source = "transcript+egress" if client == "codex" else "transcript"
-        if measured.get("source") != source:
+        if (measured.get("source") != "transcript+egress"
+                or measured.get("schema_version") != sandbox_launcher.SCHEMA_VERSION):
             budget_usage = None
         counts = (measured.get(key) for key in ("tool_calls", "output_tokens"))
         if budget_usage is None or any(type(value) is not int or value < 0 for value in counts):
             agent_result["budget_metrics_missing"] = True
     exceeded = budget_exceeded(budget_usage, limits)
-    after = workspace.snapshot(workspace_dir)
+    # 撤去を確認できない候補は workspace をまだ更新している可能性がある。
+    after = before if agent_result.get("sandbox_cleanup_failed") else workspace.snapshot(workspace_dir)
     changes = workspace.diff_snapshots(before, after)
     violations = workspace.check_editable(changes, after, case["editable_paths"])
     return (start_dt, start_mono, agent_result, usage, usage_note,
@@ -550,12 +553,12 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
                       bundle_changed, integrity_failure, violations, exceeded):
     """Rebuild the grading tree and, when gradable, run the grader.
 
-    A changed bundle writes an empty patch with no grading tree. Otherwise the
-    pristine tree is rebuilt and the accepted patch is written. The grader runs
-    only when the run is gradable.
+    An unconfirmed cleanup or changed bundle writes an empty patch with no
+    grading tree. Otherwise the pristine tree is rebuilt and the accepted patch
+    is written. The grader runs only when the run is gradable.
     """
     run_dir = ctx["run_dir"]
-    if bundle_changed:
+    if bundle_changed or agent_result.get("sandbox_cleanup_failed"):
         grading = None
         (run_dir / "changes.patch").write_text("", encoding="utf-8")
     else:

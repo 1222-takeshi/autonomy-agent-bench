@@ -7,7 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from bench import egress, report, run, sandbox
 
@@ -98,7 +98,8 @@ class CodexAdapterTest(unittest.TestCase):
                     out = "ready 18888\n"
                 return SimpleNamespace(returncode=0, stdout=out, stderr=metrics_log)
 
-            metrics_log = ("responses metrics started\nresponses metrics 0 0 70000\n" * 2)
+            metrics_log = ("responses metrics started\nresponses metrics 0 0 70000\n" * 2
+                           + "egress attempts 2\n")
             proc = Mock(stdout=['{"type":"turn.completed","usage":{"input_tokens":20,'
                                 '"output_tokens":10,"cached_input_tokens":0}}\n'])
             proc.wait.return_value = 0
@@ -160,6 +161,28 @@ class CodexAdapterTest(unittest.TestCase):
             proc.wait.return_value = 125
             self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 125)
             self.assertIs(json.loads((root / "sandbox.json").read_text())["candidate_started"], False)
+
+    def test_truncated_logs_cannot_hide_a_whole_attempt(self):
+        for prefix in ("responses", "messages"):
+            for total in ("", "egress attempts 2\n", "egress attempts 1\negress attempts 1\n"):
+                with self.subTest(prefix=prefix, total=total):
+                    docker = Mock(return_value=SimpleNamespace(
+                        returncode=0, stdout="", stderr=f"{prefix} metrics started\n"
+                        f"{prefix} metrics 0 0 100\n" + total))
+                    records, complete, _ = sandbox._egress_metrics(docker, "egress", prefix)
+                    self.assertEqual(len(records), 1)
+                    self.assertFalse(complete)
+
+    def test_claude_budget_uses_wire_usage_even_with_a_smaller_transcript_total(self):
+        transcript = ['{"type":"result","usage":{"output_tokens":1}}']
+        metrics = [{"tool_calls": 3, "cache_read_input_tokens": 0, "output_tokens": 128001}]
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = Path(tmp) / "usage.json"
+            sandbox._write_usage(usage, transcript, "claude-code", metrics, metrics_complete=True)
+            saved = json.loads(usage.read_text())
+        self.assertEqual(saved["source"], "transcript+egress")
+        self.assertEqual(run.budget_exceeded(
+            saved, {"tool_calls": 2, "output_tokens": 128000}), ["output_tokens", "tool_calls"])
 
     def test_codex_transcript_cache_value_requires_matching_egress_usage(self):
         transcript = ['{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":12}}']
@@ -339,6 +362,73 @@ class ResponsesEgressTest(unittest.TestCase):
         connect.assert_not_called()
         client.sendall.assert_called_once_with(egress.BUDGET_EXHAUSTED)
 
+    def test_messages_wire_usage_handles_streaming_json_and_token_counting(self):
+        blocks = [{"type": "tool_use", "id": "call-one"}, {"type": "server_tool_use", "id": "call-two"}]
+        events = [
+            {"type": "message_start", "message": {"content": [], "usage": {"output_tokens": 1}}},
+            *[{"type": "content_block_start", "content_block": block} for block in blocks],
+            {"type": "message_delta", "usage": {"output_tokens": 40}},
+            {"type": "message_delta", "usage": {"output_tokens": 100}},
+        ]
+        stream = b"".join(b"data: " + json.dumps(event).encode() + b"\r\n\r\n" for event in events)
+        for path, content_type, body, record in (
+            (b"/v1/messages?beta=true", b"text/event-stream",
+             stream + b'data: {"type":"message_stop"}\r\n\r\n', "2 missing 100"),
+            (b"/v1/messages", b"text/event-stream", stream, "partial 2 missing 100"),
+            (b"/v1/messages", b"application/json", json.dumps(
+                {"type": "message", "content": blocks, "usage": {"output_tokens": 100}}).encode(),
+             "2 missing 100"),
+            (b"/v1/messages/count_tokens", b"application/json", b'{"input_tokens":120}', "0 missing 0"),
+        ):
+            with self.subTest(path=path, content_type=content_type, record=record):
+                client = Mock()
+                client.recv.return_value = (b"POST " + path + b" HTTP/1.1\r\nHost: egress\r\n"
+                                            b"Accept-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}")
+                connect = MagicMock()
+                upstream = connect.return_value.__enter__.return_value
+                if content_type == b"text/event-stream":
+                    chunks = (body[:11], body[11:])
+                    framing = b"\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    wire = b"".join(b"%x\r\n" % len(chunk) + chunk + b"\r\n" for chunk in chunks)
+                    wire += b"0\r\n\r\n"
+                else:
+                    framing = b"\r\nContent-Length: %d\r\n\r\n" % len(body)
+                    wire = body
+                upstream.makefile.return_value = io.BytesIO(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: " + content_type + framing + wire)
+                budget = egress._AttemptBudget(1)
+                handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                                   connect, "x-api-key", 443, budget)
+                with patch.object(egress, "_write_log") as log:
+                    handler(client)
+                    self.assertIn(call("messages metrics started\n"), log.call_args_list)
+                    self.assertEqual(log.call_args, call("messages metrics " + record + "\n"))
+                self.assertTrue(b"".join(entry.args[0] for entry in client.sendall.call_args_list).endswith(body))
+                self.assertIn(b"Accept-Encoding: identity\r\n", upstream.sendall.call_args.args[0])
+                client.sendall.reset_mock()
+                handler(client)
+                client.sendall.assert_called_once_with(egress.BUDGET_EXHAUSTED)
+                self.assertEqual(budget.close(), 1)
+                self.assertFalse(budget.admit())
+                connect.assert_called_once()
+
+    def test_measured_gateway_logs_total_on_shutdown(self):
+        def register(signum, handler):
+            handler(signum, None)
+
+        server = Mock(server_address=("localhost", 18888))
+        with patch.object(egress, "_serve", return_value=server), \
+                patch.object(egress, "read_key", return_value="fixture"), \
+                patch.object(egress.signal, "signal", side_effect=register), \
+                patch.object(egress.sys, "stdout", new=io.StringIO()) as out, \
+                patch.object(egress, "_write_log") as log:
+            self.assertEqual(egress.main(["--http", "18888=example.test:80",
+                                          "--key-file", "fixture", "--measure-messages"]), 0)
+            self.assertEqual(out.getvalue(), "ready 18888\n")
+        server.shutdown.assert_called_once()
+        server.server_close.assert_called_once()
+        log.assert_called_once_with("egress attempts 0\n")
+
     def test_wire_metrics_deduplicate_finished_tool_events_and_preserve_cache_missingness(self):
         tool = {"type": "custom_tool_call", "call_id": "call-one"}
         events = [
@@ -392,7 +482,7 @@ class ResponsesEgressTest(unittest.TestCase):
                         returncode=0, stdout="ready 18888\n",
                         stderr="responses metrics started\n" * 2
                                + "responses tool observed\n" * 4 + "responses metrics 3 5 25\n" + tail))
-                    records, complete, observed = sandbox._codex_metrics(docker, "egress")
+                    records, complete, observed = sandbox._egress_metrics(docker, "egress", "responses")
                     sandbox._write_usage(usage, [], "codex", records,
                                          metrics_complete=complete, observed=observed)
                     saved = json.loads(usage.read_text())
@@ -430,7 +520,7 @@ class ResponsesEgressTest(unittest.TestCase):
             metrics.close()
         docker = Mock(return_value=SimpleNamespace(
             returncode=0, stdout="", stderr="responses metrics started\n" + log.call_args.args[0]))
-        records, complete, observed = sandbox._codex_metrics(docker, "egress")
+        records, complete, observed = sandbox._egress_metrics(docker, "egress", "responses")
         with tempfile.TemporaryDirectory() as tmp:
             usage = Path(tmp) / "usage.json"
             sandbox._write_usage(usage, [], "codex", records,

@@ -47,6 +47,7 @@ elif mode.startswith("sandbox_"):
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
         tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
         usage = {"client": "codex", "cache_read_input_tokens": 17,
+                 "schema_version": 1 if mode == "sandbox_old_metrics" else 2,
                  "output_tokens": 5, "tool_calls": tool_calls,
                  "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
         if tool_calls is None:
@@ -61,7 +62,9 @@ elif mode.startswith("sandbox_"):
                        "output_tokens": None, "tool_calls": 2}, file)
     with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
         json.dump({"client": client, "client_version": "0.174.0", "files_sha256": {},
-                   "candidate_started": mode != "sandbox_start_failed"}, file)
+                   "candidate_started": mode != "sandbox_start_failed",
+                   "sandbox_id": os.environ["BENCH_SANDBOX_ID"],
+                   "sandbox_cleanup_verified": mode != "sandbox_cleanup_failed"}, file)
 elif mode == "outside":
     open("src/pkg/CMakeLists.txt", "a").write("# evil\n")
 elif mode == "symlink":
@@ -370,7 +373,8 @@ class CliOutcomes(RunnerCase):
             "name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"],
         }))
         result = {"started": True, "timed_out": False, "exit_code": 2}
-        with mock.patch.object(run, "run_agent", return_value=result):
+        with mock.patch.object(run, "run_agent", return_value=result), \
+                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
             self.assertEqual(self.cli(agent=path), 3)
         self.assertEqual(self.record()["status_reason"], "agent_start_failed")
         self.assertFalse(self.verify_called())
@@ -396,6 +400,17 @@ class CliOutcomes(RunnerCase):
         self.assertTrue(all(entry.kwargs["env"] == env for entry in docker.call_args_list))
         self.assertFalse(self.verify_called())
 
+    def test_cleanup_failure_blocks_grading_even_with_complete_usage(self):
+        with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True) as cleanup:
+            self.assertEqual(self.cli("sandbox_cleanup_failed"), 3)
+        cleanup.assert_called_once()
+        record = self.record()
+        self.assertTrue(record["agent_result"]["sandbox_cleanup_failed"])
+        self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                         ("infra_error", "sandbox_cleanup_failed", False))
+        self.assertFalse((self.run_dir / "grading").exists())
+        self.assertFalse(self.verify_called())
+
     def test_incomplete_budget_metrics_are_ungraded_but_preserve_violations(self):
         for mode, code, status, reason, exceeded in (
             ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
@@ -404,6 +419,7 @@ class CliOutcomes(RunnerCase):
             ("sandbox_output_missing", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_claude_missing", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_legacy", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_old_metrics", 3, "infra_error", "budget_metrics_missing", []),
         ):
             with self.subTest(mode=mode):
                 self.assertEqual(self.cli(mode, run_id=mode), code)

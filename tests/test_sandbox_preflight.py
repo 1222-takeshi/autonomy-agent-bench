@@ -28,8 +28,6 @@ FAKE_KEY = "test-key-not-real"
 ENDPOINT = "http://192.0.2.10:18888"
 UPSTREAM = ("http", "192.0.2.10", 18888)
 BUILDERS = ("parse_endpoint", "egress_argv", "agent_argv", "client_command")
-TEARDOWN = [["docker", "rm", "-f", "aab-agent-r1"], ["docker", "rm", "-f", "aab-egress-r1"],
-            ["docker", "network", "rm", "aab-net-r1"]]
 RESULT = json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 3,
                      "usage": {"input_tokens": 100, "output_tokens": 50}}) + "\n"
 
@@ -237,7 +235,9 @@ class NormalArgumentTests(PreflightCase):
             ("docker", ["docker", "logs", "aab-egress-r1"]),
             ("popen", sandbox.agent_argv(names, "agent:img", str(self.tmp / "ws"), str(self.prompt),
                                          "m-1", 200, "8g", "4")),
-            *[("docker", argv) for argv in TEARDOWN]])
+            ("docker", ["docker", "stop", "--time", "2", names["egress"]]),
+            ("docker", ["docker", "logs", names["egress"]]),
+            *[("docker", argv) for argv in sandbox.teardown_argvs(names)]])
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 
     def test_non_default_arguments_reach_the_argvs_unchanged(self):
@@ -256,7 +256,7 @@ class NormalArgumentTests(PreflightCase):
         self.assertEqual([argv for kind, argv in self.events if kind == "popen"], [agent])
         self.assertEqual([argv for kind, argv in self.events if kind == "docker" and argv[:2] == ["docker", "run"]],
                          [egress])
-        self.assertEqual(egress[-2:], ["--auth-style", "bearer"])
+        self.assertEqual(egress[-3:], ["--auth-style", "bearer", "--measure-messages"])
         self.assertIn("18888=api.example.test:443", egress)
         self.assertIn("egress:other", egress)
         self.assertIn("agent:case-9", agent)

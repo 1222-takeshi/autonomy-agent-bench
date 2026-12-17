@@ -52,6 +52,8 @@ Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候�
 
 `--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。比較する構成は上限と計数単位を揃える。ツール回数の単位は両クライアントでモデルが発行した呼び出し1回とし、`sandbox.json` の `limits.tool_call_unit` に記録する。呼び出し内の Bash や Code Mode の各操作は個別に数えない。
 
+Claude Code の egress は設定済み endpoint の `POST /v1/messages` と `POST /v1/messages/count_tokens` を中継する。Messages の JSON と SSE の両方を計測し、SSE の出力トークン数には累計値を使う。トークン数の問い合わせも上流試行に含める。[Claude Messages のストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming)
+
 ### endpoint と認証の組み合わせ
 
 | 受験するモデル | `--endpoint` | `--auth-style` | `--client-auth` | `--key-file` の中身 |
@@ -86,7 +88,7 @@ Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候�
 | ファイル | agent に mount するのは workspace（`/work`）と、読み取り専用のプロンプトだけ。host のホーム、非公開の cache、他の run は見えない。Docker CLI が設定からコンテナへ自動注入するプロキシ環境変数は空に固定 |
 | 権限 | uid 1000、`--cap-drop ALL`、`no-new-privileges`、pids・メモリ・CPU に上限を設ける。`/tmp` と `/home/bench` は tmpfs |
 | ツール | `WebFetch`・`WebSearch` は無効にする（上流の修正は公開されている）。MCP は読まない |
-| 片付け | agent・egress・ネットワークは、正常終了でも失敗でも SIGTERM でも消す |
+| 片付け | 正常終了・失敗・SIGTERM のいずれでも egress・agent・ネットワークを撤去する。撤去を確認できなければ採点を止める |
 
 ## プロンプト
 
@@ -98,16 +100,16 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json` は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と、Codex の場合は egress の計測ログから host 側で作る。
+`usage.json`（スキーマ 2）は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と egress の計測ログから host 側で作る。
 container の中のファイルからは書き換えられない。
-- Claude Code は `tool_use` を数え、最後の `result.usage.cache_read_input_tokens` を転記する。
+- Claude Code のキャッシュ読取数には最後の `result.usage.cache_read_input_tokens` を転記する。ツール回数には Messages の `tool_use`、`server_tool_use`、`mcp_tool_use` を ID ごとに数える。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
 - Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
-- egress はレスポンスごとにツール回数・キャッシュ読取数・出力トークン数を記録する。Codex の出力予算には全上流試行の `usage.output_tokens` の合計を使う。欠損のある予算指標は `null` とし、`response.incomplete` の出力トークン数を含め、確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録する。下限で超過を確認できた試行は予算超過として記録する。
+- egress はレスポンスごとにツール回数・キャッシュ読取数・出力トークン数を記録する。両クライアントの出力・ツール予算には、候補が egress へ直接送ったリクエストも含め、すべての上流試行を集計する。停止時に egress が出力する総試行数と照合し、Docker ログの保持上限などで記録が欠けた場合は予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
 - 両クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
 
 ## 残る限界
 
-- **tokens は申告値。** 候補 CLI または上流 Responses API が報告した使用量を記録する。
+- 出力トークン数には上流 API が報告した値を使う。
 - **endpoint は信頼が前提。** Claude Code の中継は上流応答をそのまま返し、Codex の中継は固定の OpenAI Responses からの成功 SSE を返す。いずれも認証ヘッダーを応答に含めない上流を前提とする。
 - **採点の限界は残る。** agent はビルドとテストを `/work` で自由に実行できる。採点は bundle を展開し直した workspace で別に行うため、`/work` の生成物は採点に入らない。採点器そのものの限界は [verify.md](verify.md#限界) を参照。

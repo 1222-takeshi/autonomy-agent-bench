@@ -64,7 +64,7 @@ agent 定義の例:
 
 | 条件 | 状態 | `status_reason` |
 |---|---|---|
-| タイムアウト後に隔離リソースの撤去を確認できない | `infra_error` | `sandbox_cleanup_failed` |
+| 隔離リソースの撤去を確認できない | `infra_error` | `sandbox_cleanup_failed` |
 | 候補を起動できない（隔離ランチャーの事前確認失敗を含む） | `infra_error` | `agent_start_failed` |
 | bundle・採点テスト・catalog の改変 | `invalid_submission` | `bundle_changed` など |
 | 編集範囲の外の変更、リンク、特殊ファイル | `invalid_submission` | `edit_outside_editable_paths` |
@@ -76,7 +76,7 @@ agent 定義の例:
 
 ## 実行記録
 
-壁時計タイムアウトでは候補のプロセスグループを停止した後、runner が当該試行の Docker リソースを egress から順に撤去します。ランチャーが終了猶予内に片付けを終えられない場合も、この確認は runner が実行します。
+ランチャーは終了時に当該試行の Docker リソースを egress から順に撤去します。撤去コマンドが失敗した場合は再試行し、それでも失敗した場合は残存を確認します。壁時計タイムアウトなどでランチャーの撤去確認が得られなければ、runner がプロセスグループの終了後に同じ手順を実行します。
 
 ```text
 <runs>/<case id>/<run id>/
@@ -122,5 +122,5 @@ host で直接動かす場合の限界は次のとおり。
 - **workspace の外を読める。** agent は host のファイル、他の run、非公開の cache を読める。
 - **記録を後から書き換えられる。** `setsid` などで process group から抜けた子プロセスは、終了時の SIGKILL で止まらない。
   そうした子プロセスは、runner が `run.json` を書いたあとでも run ディレクトリを書き換えうる。
-- **使用量は自己申告。** `usage.json` は agent 側（adapter）が書く。runner はモデルを呼ばないため、tokens と tool 回数を独立に測れない。sandbox の launcher は container の外で transcript から書く。
+- 隔離ランチャーは候補の外で transcript と egress ログから `usage.json` を作る。出力 tokens とツール回数の予算判定には egress の計測を使う。一般の adapter を使う場合、使用量は adapter が記録する。
 - **採点には固有の限界がある。** 採点器の限界は [verify.md](verify.md#限界) を参照。

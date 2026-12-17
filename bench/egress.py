@@ -33,7 +33,9 @@ AUTH_STYLES = ("both", "x-api-key", "bearer")
 CHUNK_SIZE = 65536
 RESPONSES_PATH = "/v1/responses"
 RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
-MAX_RESPONSES_BYTES = 8 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+MESSAGES_PATH = b"/v1/messages"
+COUNT_TOKENS_PATH = MESSAGES_PATH + b"/count_tokens"
 RESPONSES_FIELDS = frozenset({
     "model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls",
     "reasoning", "store", "stream", "include", "prompt_cache_key", "text", "client_metadata",
@@ -54,6 +56,7 @@ TOKEN_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 LINE_CTL_RE = re.compile(r"[\r\n\x00]")
 
 _BAD_PREFIX = "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+_LOG_LOCK = threading.Lock()
 BAD_REQUEST = (_BAD_PREFIX % "400 Bad Request").encode("latin-1")
 BAD_GATEWAY = (_BAD_PREFIX % "502 Bad Gateway").encode("latin-1")
 BUDGET_EXHAUSTED = (_BAD_PREFIX % "429 Too Many Requests").encode("latin-1")
@@ -306,7 +309,8 @@ def _safe_close(sock):
 def _write_log(line):
     """Append ``line`` to stderr; a write error must never escape the handler."""
     try:
-        sys.stderr.write(line)
+        with _LOG_LOCK:
+            sys.stderr.write(line)
     except OSError:
         pass
 
@@ -426,7 +430,7 @@ def _responses_body(client, model, max_head_bytes):
             or not re.fullmatch(r"[0-9]{1,8}", lengths[0])):
         raise ValueError("invalid Responses framing")
     size = int(lengths[0])
-    if not 0 < size <= MAX_RESPONSES_BYTES or len(body) > size:
+    if not 0 < size <= MAX_PAYLOAD_BYTES or len(body) > size:
         raise ValueError("invalid Responses body length")
     if len(body) < size:
         with client.makefile("rb") as reader:
@@ -456,8 +460,30 @@ def _token_count(value):
     return str(value) if type(value) is int and 0 <= value < 10 ** 12 else "missing"
 
 
-class _ResponsesMetrics:
-    """Observe tool calls and token usage without recording the response body."""
+class _AttemptBudget:
+    """Count admitted upstream attempts independently of Docker log retention."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.count = 0
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def admit(self):
+        with self.lock:
+            if self.closed or self.count == self.limit:
+                return False
+            self.count += 1
+            return True
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            return self.count
+
+
+class _StreamMetrics:
+    """Decode SSE and log numeric usage without recording model content."""
 
     def __init__(self):
         self.pending = b""
@@ -474,28 +500,46 @@ class _ResponsesMetrics:
             line = line.removesuffix(b"\r")
             if line.startswith(b"data:"):
                 self.data.extend(line[5:].lstrip(b" ") + b"\n")
+                if len(self.data) > MAX_PAYLOAD_BYTES:
+                    self.close()
             elif not line and self.data:
-                self._event(self.data)
+                try:
+                    event = json.loads(self.data)
+                except (ValueError, RecursionError):
+                    event = None
+                if isinstance(event, dict):
+                    self._event(event)
+                else:
+                    self.close()
                 self.data.clear()
             if self.finished:
                 return
-        if len(self.pending) + len(self.data) > MAX_RESPONSES_BYTES:
+        if len(self.pending) + len(self.data) > MAX_PAYLOAD_BYTES:
             self.close()
 
     def close(self):
         if not self.finished:
             self.finished = True
-            _write_log("responses metrics unavailable %d\n" % len(self.calls))
+            _write_log("%s metrics unavailable %d\n" % (self.prefix, len(self.calls)))
 
-    def _event(self, data):
-        try:
-            event = json.loads(data)
-        except (ValueError, RecursionError):
+    def _record(self, cached, output, *, partial=False):
+        _write_log("%s metrics%s %d %s %s\n" % (
+            self.prefix, " partial" if partial else "", len(self.calls),
+            _token_count(cached), _token_count(output)))
+        self.finished = True
+
+    def _call(self, call_id):
+        if not isinstance(call_id, str) or not call_id:
             self.close()
-            return
-        if not isinstance(event, dict):
-            self.close()
-            return
+        elif call_id not in self.calls:
+            self.calls.add(call_id)
+            _write_log(self.prefix + " tool observed\n")
+
+
+class _ResponsesMetrics(_StreamMetrics):
+    prefix = "responses"
+
+    def _event(self, event):
         kind = event.get("type")
         if kind == "response.output_item.done":
             self._tool(event.get("item"))
@@ -525,23 +569,170 @@ class _ResponsesMetrics:
             usage = {}
         details = usage.get("input_tokens_details")
         cached = details.get("cached_tokens") if isinstance(details, dict) else None
-        _write_log("responses metrics%s %d %s %s\n" % (
-            " partial" if partial else "", len(self.calls), _token_count(cached),
-            _token_count(usage.get("output_tokens"))))
-        self.finished = True
+        self._record(cached, usage.get("output_tokens"), partial=partial)
 
     def _tool(self, item):
         if isinstance(item, dict) and item.get("type") in ("function_call", "custom_tool_call"):
-            call_id = item.get("call_id")
-            if not isinstance(call_id, str) or not call_id:
+            self._call(item.get("call_id"))
+
+
+class _MessagesMetrics(_StreamMetrics):
+    prefix = "messages"
+
+    def __init__(self):
+        super().__init__()
+        self.started = False
+        self.final_usage = False
+        self.cached = self.output = None
+
+    def _usage(self, usage):
+        if not isinstance(usage, dict):
+            return False
+        if "cache_read_input_tokens" in usage:
+            self.cached = usage["cache_read_input_tokens"]
+        output = usage.get("output_tokens")
+        if _token_count(output) == "missing" or (self.output is not None and output < self.output):
+            return False
+        self.output = output
+        return True
+
+    def _tool(self, block):
+        if not isinstance(block, dict):
+            self.close()
+        elif block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use"):
+            self._call(block.get("id"))
+
+    def _event(self, event):
+        kind = event.get("type")
+        if kind == "message_start":
+            message = event.get("message")
+            if self.started or not isinstance(message, dict) or message.get("content") != []:
                 self.close()
-            elif call_id not in self.calls:
-                self.calls.add(call_id)
-                _write_log("responses tool observed\n")
+                return
+            self.started = True
+            self._usage(message.get("usage"))
+        elif kind == "content_block_start":
+            if self.started:
+                self._tool(event.get("content_block"))
+            else:
+                self.close()
+        elif kind == "message_delta":
+            if self.started:
+                self.final_usage = self._usage(event.get("usage"))
+            else:
+                self.close()
+        elif kind in ("message_stop", "error"):
+            self._record(self.cached, self.output, partial=not (
+                kind == "message_stop" and self.started and self.final_usage))
+
+    def message(self, data, *, count_tokens):
+        doc = json.loads(data)
+        if not isinstance(doc, dict):
+            return
+        if count_tokens:
+            if _token_count(doc.get("input_tokens")) != "missing":
+                self._record(None, 0)
+            return
+        if doc.get("type") != "message" or not isinstance(doc.get("content"), list):
+            return
+        self._usage(doc.get("usage"))
+        for block in doc["content"]:
+            self._tool(block)
+            if self.finished:
+                return
+        self._record(self.cached, self.output)
+
+    def close(self):
+        if not self.finished:
+            self._record(self.cached, self.output, partial=True)
 
 
-def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes):
-    budget = threading.Semaphore(request_limit)
+def _messages_request(client, upstream, key, auth_style, default_port, max_head_bytes):
+    head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
+    if len(head) > max_head_bytes:
+        raise ValueError("Messages headers too large")
+    head = rewrite_head(head, key, *upstream, auth_style=auth_style, default_port=default_port)
+    line, raw_headers = head.split(b"\r\n", 1)
+    method, target, version = line.split(b" ")
+    path = target.partition(b"?")[0]
+    if (method != b"POST" or path not in (MESSAGES_PATH, COUNT_TOKENS_PATH)
+            or not re.fullmatch(rb"[!-~]+", target)
+            or version not in (b"HTTP/1.0", b"HTTP/1.1")):
+        raise ValueError("invalid Messages route")
+    headers = http.client.parse_headers(io.BytesIO(raw_headers))
+    lengths = headers.get_all("Content-Length", ())
+    if (len(lengths) != 1 or "Transfer-Encoding" in headers
+            or not re.fullmatch(r"[0-9]{1,8}", lengths[0])):
+        raise ValueError("invalid Messages framing")
+    size = int(lengths[0])
+    if not 0 < size <= MAX_PAYLOAD_BYTES or len(body) > size:
+        raise ValueError("invalid Messages body length")
+    if len(body) < size:
+        with client.makefile("rb") as reader:
+            body += reader.read(size - len(body))
+    if len(body) != size:
+        raise ValueError("incomplete Messages body")
+    # レスポンスを計測できるように、圧縮なしを上流へ明示する。
+    headers = [field for field in raw_headers.rstrip(b"\r\n").split(b"\r\n")
+               if not field.lower().startswith(b"accept-encoding:")]
+    return b"\r\n".join([line, *headers, b"Accept-Encoding: identity", b"", body]), path
+
+
+def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
+                      auth_style, default_port, budget):
+    def handle(client):
+        try:
+            request, path = _messages_request(
+                client, upstream, key, auth_style, default_port, max_head_bytes)
+        except (ValueError, OSError, http.client.HTTPException):
+            _respond(client, BAD_REQUEST)
+            return
+        if not budget.admit():
+            _respond(client, BUDGET_EXHAUSTED)
+            return
+        _write_log("messages metrics started\n")
+        metrics = _MessagesMetrics()
+        streaming = False
+        try:
+            with connect(upstream, CONNECT_TIMEOUT) as sock:
+                sock.settimeout(idle_timeout)
+                sock.sendall(request)
+                with http.client.HTTPResponse(sock) as response:
+                    response.begin()
+                    content_type = response.headers.get_content_type()
+                    if response.status != 200:
+                        status = response.status if 400 <= response.status <= 599 else 502
+                        _respond(client, (_BAD_PREFIX % ("%d Upstream error" % status)).encode("ascii"))
+                        return
+                    if response.getheader("Content-Encoding", "identity").lower() != "identity":
+                        raise ValueError("unsupported Messages response encoding")
+                    if content_type == "text/event-stream" and path == MESSAGES_PATH:
+                        streaming = True
+                        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                        while chunk := response.read1(CHUNK_SIZE):
+                            metrics.feed(chunk)
+                            client.sendall(chunk)
+                    elif content_type == "application/json":
+                        data = response.read(MAX_PAYLOAD_BYTES + 1)
+                        if len(data) > MAX_PAYLOAD_BYTES or response.length not in (None, 0):
+                            raise ValueError("incomplete Messages response")
+                        metrics.message(data, count_tokens=path == COUNT_TOKENS_PATH)
+                        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                       b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+                    else:
+                        raise ValueError("unsupported Messages response type")
+        except (OSError, http.client.HTTPException, ValueError, RecursionError):
+            if not streaming:
+                _respond(client, BAD_GATEWAY)
+        finally:
+            metrics.close()
+
+    return handle
+
+
+def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes, *, budget=None):
+    if budget is None:
+        budget = _AttemptBudget(request_limit)
 
     def handle(client):
         try:
@@ -558,7 +749,7 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
             _log_reject(client, "responses", "credential_unavailable")
             _respond(client, BAD_GATEWAY)
             return
-        if not budget.acquire(blocking=False):
+        if not budget.admit():
             _respond(client, BUDGET_EXHAUSTED)
             return
 
@@ -633,7 +824,7 @@ class _Server(socketserver.ThreadingTCPServer):
 
 
 def _serve(bind, route, http_route, key, idle_timeout, max_head_bytes,
-           max_connections, connect, auth_style, default_port, log_prefix, responses=None, budget=None):
+           max_connections, connect, auth_style, default_port, log_prefix, request_handler=None, budget=None):
     listen_port, host, port = route
     upstream = (host, port)
     semaphore = threading.BoundedSemaphore(max_connections)
@@ -646,8 +837,8 @@ def _serve(bind, route, http_route, key, idle_timeout, max_head_bytes,
                 return
             try:
                 client.settimeout(30)
-                if responses is not None:
-                    responses(client)
+                if request_handler is not None:
+                    request_handler(client)
                 elif self.server.route_kind == "http":
                     handle_http(client, upstream, key, idle_timeout, max_head_bytes,
                                 connect=connect, auth_style=auth_style,
@@ -712,6 +903,7 @@ def main(argv=None):
     parser.add_argument("--auth-style", choices=AUTH_STYLES, default="both")
     parser.add_argument("--ca-file", default=None)
     parser.add_argument("--openai-model")
+    parser.add_argument("--measure-messages", action="store_true")
     parser.add_argument("--request-limit", type=int)
     parser.add_argument("--key-file", default=None)
     parser.add_argument("--idle-timeout", type=int, default=DEFAULT_IDLE_TIMEOUT)
@@ -750,19 +942,30 @@ def main(argv=None):
         if args.openai_model:
             if (http_routes or tcp_routes or len(https_routes) != 1
                     or https_routes[0][1:] != ("api.openai.com", 443)
-                    or args.auth_style != "bearer" or args.request_limit is None):
+                    or args.auth_style != "bearer" or args.request_limit is None or args.measure_messages):
                 raise UsageError("OpenAI requires one fixed HTTPS Responses route with bearer auth")
+        if args.measure_messages and (tcp_routes or len(http_routes) + len(https_routes) != 1):
+            raise UsageError("Messages requires one fixed HTTP or HTTPS route")
         key = read_key(args.key_file, private=bool(args.openai_model)) if args.key_file else None
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
+    budget = _AttemptBudget(args.request_limit) if args.openai_model or args.measure_messages else None
     try:
         if args.openai_model:
             handler = _responses_handler(args.openai_model, args.key_file, args.request_limit,
-                                         args.idle_timeout, args.max_head_bytes)
+                                         args.idle_timeout, args.max_head_bytes, budget=budget)
             servers = [_serve(args.bind, https_routes[0], True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, "bearer",
-                              443, "responses", responses=handler)]
+                              443, "responses", request_handler=handler)]
+        elif args.measure_messages:
+            route, = http_routes + https_routes
+            connect = tls_connector(args.ca_file) if https_routes else socket.create_connection
+            handler = _messages_handler(route[1:], key, args.idle_timeout, args.max_head_bytes,
+                                        connect, args.auth_style, 443 if https_routes else None, budget)
+            servers = [_serve(args.bind, route, True, None, args.idle_timeout,
+                              args.max_head_bytes, args.max_connections, None, args.auth_style,
+                              None, "messages", request_handler=handler)]
         else:
             servers = start(args.bind, http_routes, tcp_routes, key,
                             args.idle_timeout, args.max_head_bytes,
@@ -772,8 +975,6 @@ def main(argv=None):
     except OSError as exc:
         sys.stderr.write("bind failed: %s\n" % exc)
         return 2
-    sys.stdout.write(_ready_line(servers) + "\n")
-    sys.stdout.flush()
     stop = threading.Event()
 
     def _handle(signum, frame):
@@ -782,12 +983,17 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, _handle)
     signal.signal(signal.SIGINT, _handle)
     try:
+        sys.stdout.write(_ready_line(servers) + "\n")
+        sys.stdout.flush()
         while not stop.is_set():
             stop.wait(0.2)
     finally:
+        total = budget.close() if budget is not None else None
         for server in servers:
             server.shutdown()
             server.server_close()
+        if total is not None:
+            _write_log("egress attempts %d\n" % total)
     return 0
 
 
