@@ -1,11 +1,20 @@
 # autonomy-agent-bench
 
-English: [../README.md](../README.md)
+[English](../README.md)
 
 Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM agentの評価基盤。
 単発の競技問題に加えて、コード・設定・ログ・通信をまたぐ開発作業を評価する。
 
-**ready 4件。モデル比較は未公表。**
+## モデル比較と運用方針 (26/12/17 更新)
+
+全4ケースの採点と必須メトリクスが揃い、元記録から再現でき、評価条件とケースごとの試行数が一致する構成が2つ以上ある場合に比較表を掲載します。現在は該当する組がありません。[実行記録アーカイブ](run-records.md)を参照してください。
+
+新しいベンチマークケースを追加したら、同じ条件で他の現役モデルでも実行する。古いモデルは順次アーカイブし、結果を残す。
+
+## ケース
+
+**ready 4件。**
+
 - ALG-001・ALG-002・INT-001 は、固定 snapshot に意図的に入れた障害で、上流に実在するバグではない。
 - FEAT-001 は、上流にある機能を snapshot から外したもの。
 - 4件とも autoware_core 1.10.0（Apache-2.0）を使う。
@@ -19,7 +28,6 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 統合系はQoS・DDS・namespace/remapping・TF・stamp/clockを対象に含める。
 原因の説明、機能の合否、回帰、作業時間、tokens、ツール操作を別々に記録する。
-旧LiveCodeBenchの点数とは別の評価軸とし、初期の少数例で総合順位を出さない。
 
 ## 使い方
 
@@ -37,6 +45,7 @@ python3 -m bench.catalog cases/catalog.json --require-ready
 ## 構成と次の段階
 
 - [cases/catalog.json](../cases/catalog.json): 候補と再現・昇格条件。revision等の未決値はnull。
+- [ケース作成規約](case-conventions.md)
 - [docs/protocol.md](protocol.md): 入出力、採点、状態遷移、データ境界。
 - [docs/verify.md](verify.md): 隔離containerで1パッケージを構築・テストする採点controller。
 - [docs/runner.md](runner.md): readyケースを1回agentに解かせ、編集範囲・予算・改変を確かめて採点し、実行記録を残すrunner。
@@ -47,7 +56,7 @@ python3 -m bench.catalog cases/catalog.json --require-ready
 各ケースは、固定source・環境・隔離実行・参照修正・誤修正・回帰を用意してからreadyへ進めた。
 候補bundle・採点用テスト・参照修正・検証記録はrepo外に保管し、catalogにはSHA256だけを記録する。
 採点imageは、ALG-001が `cases/env/ros-humble-cpp/`、ほかのケースが `cases/env/<ケースID小文字>/` のDockerfileから作る。どのimageにも、編集対象のパッケージは入れない。build は apt の版を固定しないため bit 単位では再現しない。catalog が固定する image ID の tar を正本とする。
-実モデルはsandboxのcontainerで動かす。比較の前に、隔離の検証（逃げる子プロセス・時間切れ・改ざん）と比較対象モデルのrun設定を固定する。
+標準runnerでは実モデルのエージェントをsandboxのcontainerで起動する。
 
 ## データと出典
 

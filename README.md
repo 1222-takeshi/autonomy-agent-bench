@@ -1,10 +1,18 @@
 # autonomy-agent-bench
 
-Japanese: [docs/README.ja.md](docs/README.ja.md)
+[日本語版 (Japanese)](docs/README.ja.md)
 
 A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-**4 cases are ready. Model comparisons have yet to be published.**
+## Model Comparison & Operating Policy (Updated 26/12/17)
+
+A comparison table requires at least two reproducible configurations with complete grading and required metrics for all four cases and matching evaluation settings and attempt counts per case. No set currently qualifies. See the [run records archive](docs/run-records.md).
+
+When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
+
+## Cases
+
+**4 cases are ready.**
 
 - ALG-001, ALG-002, and INT-001 are faults deliberately introduced into fixed snapshots. They do not represent actual upstream bugs.
 - FEAT-001 removes an existing upstream feature from the snapshot.
@@ -19,7 +27,6 @@ A benchmark for LLM agents that investigate, fix, and extend autonomous driving 
 
 Integration cases cover QoS, DDS, namespaces and remapping, TF, timestamps, and clocks.
 The benchmark records the explanation of the cause, functional pass/fail, regressions, time spent, tokens, and tool operations separately.
-These are separate evaluation criteria from the previous LiveCodeBench scores. The initial small set of cases will not be used to produce an overall ranking.
 
 ## Usage
 
@@ -36,6 +43,7 @@ The last command passes because all cases are ready. Passing `--require-ready` d
 ## Repository layout and next steps
 
 - [cases/catalog.json](cases/catalog.json): candidates and the criteria for reproduction and promotion. Undecided values, such as revisions, are null.
+- [Case conventions](docs/case-conventions.md)
 - [docs/protocol.md](docs/protocol.md): inputs and outputs, scoring, state transitions, and data boundaries.
 - [docs/verify.md](docs/verify.md): scoring controller that builds and tests a single package in an isolated container.
 - [docs/runner.md](docs/runner.md): runner that gives an agent one attempt at a ready case, checks the edit scope, budget, and tampering, grades the attempt, and records the run.
@@ -46,7 +54,7 @@ The last command passes because all cases are ready. Passing `--require-ready` d
 Each case was promoted to ready after its pinned source, environment, isolated execution, reference fix, incorrect fix, and regression checks were prepared.
 Candidate bundles, scoring tests, reference fixes, and verification records are kept outside the repository. The catalog records only SHA256 hashes for them.
 The scoring image for ALG-001 is built from the Dockerfile in `cases/env/ros-humble-cpp/`. The other cases use the Dockerfile in `cases/env/<lowercase-case-id>/`. None of the images contains the package to be edited. Builds are not bit-for-bit reproducible because apt versions are unpinned. The tar archive for the image ID pinned in the catalog is authoritative.
-Live models run in sandbox containers. Before comparing models, the isolation checks (escaping child processes, timeouts, and tampering) and the run settings for the models being compared will be fixed.
+The standard runner launches live model agents in sandbox containers.
 
 ## Data and sources
 
