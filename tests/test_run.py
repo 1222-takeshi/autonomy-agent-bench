@@ -47,9 +47,12 @@ elif mode.startswith("sandbox_"):
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
         tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
         usage = {"client": "codex", "cache_read_input_tokens": 17,
-                 "output_tokens": 5, "tool_calls": tool_calls}
+                 "output_tokens": 5, "tool_calls": tool_calls,
+                 "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
         if tool_calls is None:
             usage["tool_calls_observed"] = 11 if mode == "sandbox_budget" else 2
+        if mode.startswith("sandbox_output"):
+            usage["output_tokens"] = 1001 if mode == "sandbox_output_exceeded" else None
         json.dump(usage, file)
     with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
         json.dump({"client": "codex", "client_version": "0.174.0", "files_sha256": {},
@@ -371,6 +374,9 @@ class CliOutcomes(RunnerCase):
         for mode, code, status, reason, exceeded in (
             ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
             ("sandbox_incomplete", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_output_exceeded", 1, "task_fail", "budget_exceeded:output_tokens", ["output_tokens"]),
+            ("sandbox_output_missing", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_legacy", 3, "infra_error", "budget_metrics_missing", []),
         ):
             with self.subTest(mode=mode):
                 self.assertEqual(self.cli(mode, run_id=mode), code)

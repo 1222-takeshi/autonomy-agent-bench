@@ -174,7 +174,8 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
     if openai_model is not None:
         extra.extend(("--openai-model", openai_model))
     return [
-        "docker", "run", "-d", "--rm", "--name", names["egress"],
+        "docker", "run", "-d", *([] if openai_model is not None else ["--rm"]),
+        "--name", names["egress"],
         "--network", names["network"],
         "--network-alias", "egress",
         "--user", "1000:1000", "--cap-drop", "ALL",
@@ -320,10 +321,10 @@ def teardown_argvs(names):
 
 
 def _docker(docker, argv, timeout):
-    """Return the ``returncode``; an OSError or timeout counts as a failure (1)."""
+    """Return the exit status, treating subprocess and decoding errors as failures."""
     try:
         return docker(argv, capture_output=True, text=True, timeout=timeout).returncode
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return 1
 
 
@@ -383,18 +384,26 @@ def _resolve_agent_image(agent_image, env):
 def _codex_credential(args, workspace):
     """Validate the caller-provisioned credential path without opening it."""
     path = Path(args.key_file)
-    if not path.is_absolute() or "," in str(path) or path.is_symlink():
+    if not path.is_absolute() or path.is_symlink():
         raise UsageError("Codex requires an absolute, dedicated key file")
     path = path.resolve()
+    if "," in str(path):
+        raise UsageError("Codex requires an absolute, dedicated key file")
     if any(part.startswith((".codex", ".claude")) for part in path.parts) or path.name == "auth.json":
         raise UsageError("client authentication caches are not supported")
     source = path.parent if args.client_auth == "oauth" else path
     workspace = Path(workspace).resolve()
     if source == workspace or source in workspace.parents or workspace in source.parents:
         raise UsageError("Codex credentials must be outside the candidate workspace")
-    if args.client_auth == "oauth" and (
-            path.name != "access-token" or path.parent.stat().st_mode & 0o777 != 0o700):
-        raise UsageError("OAuth requires access-token in a private directory with mode 700")
+    if args.client_auth == "oauth":
+        try:
+            if path.name != "access-token" or source.stat().st_mode & 0o777 != 0o700:
+                raise UsageError("OAuth requires access-token in a private directory with mode 700")
+            if set(source.iterdir()) != {path}:
+                raise UsageError("OAuth directory must contain only access-token at startup")
+        except OSError:
+            raise UsageError("cannot inspect the private OAuth directory") from None
+    return str(path)
 
 
 def _inspect_image(docker, ref):
@@ -469,7 +478,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     wall_seconds = _parse_decimal_int(env["BENCH_WALL_SECONDS"], "BENCH_WALL_SECONDS")
     tool_calls = _parse_decimal_int(env["BENCH_TOOL_CALLS"], "BENCH_TOOL_CALLS")
     names_obj = names(env["BENCH_RUN_ID"])
-    if (not os.path.isfile(args.key_file)) or oct(os.stat(args.key_file).st_mode & 0o777) != "0o600":
+    key_file = args.key_file
+    if (not os.path.isfile(key_file)) or oct(os.stat(key_file).st_mode & 0o777) != "0o600":
         raise UsageError("key file must be a regular file with mode 600")
     upstream = parse_endpoint(args.endpoint)
     prompt_path = Path(usage_file).with_name("prompt.md")
@@ -482,7 +492,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             raise UsageError("Codex requires https://api.openai.com with bearer auth")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", args.model):
             raise UsageError("invalid Codex model ID")
-        _codex_credential(args, workspace)
+        key_file = _codex_credential(args, workspace)
         if request_limit is None:
             raise UsageError("Codex requires --max-requests")
         egress_options.update(openai_model=args.model, rotate=client_auth == "oauth")
@@ -492,7 +502,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     # 先に全引数を組み立て、入力不備を Docker の起動前に検出する。
     egress_source = _egress_src()
     egress_command = egress_argv(
-        names_obj, args.egress_image, egress_source, args.key_file,
+        names_obj, args.egress_image, egress_source, key_file,
         upstream, args.auth_style, **egress_options)
     agent_command = agent_argv(
         names_obj, agent_ref, workspace, str(prompt_path), args.model,
@@ -510,7 +520,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         files = _snapshot_sources(manifest_path.parent)
         egress_command = egress_argv(
             names_obj, egress_image["id"], manifest_path.parent / "sandbox/bench/egress.py",
-            args.key_file, upstream, args.auth_style, **egress_options)
+            key_file, upstream, args.auth_style, **egress_options)
         agent_command = agent_argv(
             names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
             args.max_turns, args.memory, args.cpus, client_auth,
@@ -579,10 +589,15 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             code = 3
             transcript = []
         finally:
-            if proc is not None and client == "codex":
-                metrics, metrics_complete, observed = _codex_metrics(docker, names_obj["egress"])
-            for command in teardown_argvs(names_obj):
-                _docker(docker, command, 60)
+            try:
+                if proc is not None and client == "codex":
+                    # egress を止めてから読み、集計後に別の上流試行が始まるのを防ぐ。
+                    name = names_obj["egress"]
+                    if _docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0:
+                        metrics, metrics_complete, observed = _codex_metrics(docker, name)
+            finally:
+                for command in teardown_argvs(names_obj):
+                    _docker(docker, command, 60)
         _write_usage(usage_file, transcript, client, metrics,
                      metrics_complete=metrics_complete, observed=observed)
         return code
@@ -592,10 +607,10 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
 
 
 def _codex_metrics(docker, name):
-    """Collect numeric records and check that every opened stream completed."""
+    """Collect numeric records and check that every upstream attempt completed."""
     try:
         result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return [], False, 0
     metrics = []
     opened = observed = 0
@@ -605,13 +620,14 @@ def _codex_metrics(docker, name):
             opened += 1
         if line == "responses tool observed":
             observed += 1
-        match = re.fullmatch(r"responses metrics ([0-9]{1,12}) (missing|[0-9]{1,12})", line)
+        match = re.fullmatch(r"responses metrics ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
         if match:
             metrics.append({"tool_calls": int(match[1]),
-                            "cache_read_input_tokens": None if match[2] == "missing" else int(match[2])})
+                            "cache_read_input_tokens": None if match[2] == "missing" else int(match[2]),
+                            "output_tokens": None if match[3] == "missing" else int(match[3])})
         partial = re.fullmatch(r"responses metrics unavailable ([0-9]{1,12})", line)
         if partial:
-            metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None,
+            metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None, "output_tokens": None,
                             "incomplete": True})
     recorded = sum(item["tool_calls"] for item in metrics)
     complete = (result.returncode == 0 and opened > 0 and opened == len(metrics) and recorded == observed
@@ -626,6 +642,13 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
     doc = parse_transcript(transcript, client)
     if client == "codex":
         doc["egress_responses"] = metrics
+        outputs = [item.get("output_tokens") for item in metrics]
+        measured = [count for count in outputs if type(count) is int and count >= 0]
+        doc["output_tokens"] = None
+        if metrics_complete and measured and len(measured) == len(outputs):
+            doc["output_tokens"] = sum(measured)
+        elif measured:
+            doc["output_tokens_observed"] = sum(measured)
         if metrics_complete:
             doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
         elif observed or metrics:
@@ -634,7 +657,7 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
         if not metrics_complete or not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
             doc["cache_read_input_tokens"] = None
     doc["schema_version"] = SCHEMA_VERSION
-    doc["source"] = "transcript"
+    doc["source"] = "transcript+egress" if client == "codex" else "transcript"
     doc["client"] = client
     _write_json(usage_file, doc)
 

@@ -144,8 +144,8 @@ def budget_exceeded(usage, limits):
     exceeded = []
     for key in ("output_tokens", "tool_calls"):
         value = usage.get(key)
-        if key == "tool_calls" and value is None:
-            value = usage.get("tool_calls_observed")
+        if value is None:
+            value = usage.get(key + "_observed")
         if isinstance(value, int) and not isinstance(value, bool) and value > limits.get(key, 0):
             exceeded.append(key)
     return exceeded
@@ -510,12 +510,15 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
             if path.is_file() and not path.is_symlink():
                 ctx["sandbox"]["files_sha256"][filename] = workspace.sha256_file(path)
     usage, usage_note = read_usage(run_dir / "usage.json")
+    budget_usage = usage
     if (sandbox or {}).get("client") == "codex":
         measured = usage or {}
+        if measured.get("source") != "transcript+egress":
+            budget_usage = None
         counts = (measured.get(key) for key in ("tool_calls", "output_tokens"))
-        if any(type(value) is not int or value < 0 for value in counts):
+        if budget_usage is None or any(type(value) is not int or value < 0 for value in counts):
             agent_result["budget_metrics_missing"] = True
-    exceeded = budget_exceeded(usage, limits)
+    exceeded = budget_exceeded(budget_usage, limits)
     after = workspace.snapshot(workspace_dir)
     changes = workspace.diff_snapshots(before, after)
     violations = workspace.check_editable(changes, after, case["editable_paths"])

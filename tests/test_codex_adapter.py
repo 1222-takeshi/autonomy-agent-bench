@@ -96,9 +96,11 @@ class CodexAdapterTest(unittest.TestCase):
                     out = "codex-cli 0.174.0\n"
                 else:
                     out = "ready 18888\n"
-                return SimpleNamespace(returncode=0, stdout=out, stderr="responses metrics started\nresponses metrics 0 0\n")
+                return SimpleNamespace(returncode=0, stdout=out, stderr=metrics_log)
 
-            proc = Mock(stdout=['{"type":"turn.completed","usage":{"cached_input_tokens":0}}\n'])
+            metrics_log = ("responses metrics started\nresponses metrics 0 0 70000\n" * 2)
+            proc = Mock(stdout=['{"type":"turn.completed","usage":{"input_tokens":20,'
+                                '"output_tokens":10,"cached_input_tokens":0}}\n'])
             proc.wait.return_value = 0
             popen = Mock(return_value=proc)
             self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 0)
@@ -108,6 +110,7 @@ class CodexAdapterTest(unittest.TestCase):
             self.assertNotIn("unit-test-opaque", " ".join(candidate))
             egress = next(argv for argv in calls if "--network-alias" in argv)
             self.assertIn(image_ids["egress:tag"], egress)
+            self.assertNotIn("--rm", egress)
             self.assertIn("type=bind,source=%s,target=/run/egress,readonly" % key_dir, egress)
             saved = json.loads((root / "sandbox.json").read_text())
             self.assertEqual((saved["client"], saved["client_version"], saved["model"]),
@@ -121,7 +124,38 @@ class CodexAdapterTest(unittest.TestCase):
                 self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), checksum)
             self.assertTrue(any(path.endswith("/sandbox.py") for path in saved["files_sha256"]))
             self.assertTrue(any(path.endswith("/codex.py") for path in saved["files_sha256"]))
-            self.assertEqual(json.loads((root / "usage.json").read_text())["cache_read_input_tokens"], 0)
+            usage = json.loads((root / "usage.json").read_text())
+            self.assertEqual(usage["cache_read_input_tokens"], 0)
+            self.assertEqual(usage["output_tokens"], 140000)
+            self.assertEqual(run.budget_exceeded(usage, saved["limits"]), ["output_tokens"])
+            egress_name = sandbox.names("run")["egress"]
+            self.assertEqual(calls[calls.index(["docker", "stop", "--time", "2", egress_name]) + 1],
+                             ["docker", "logs", egress_name])
+
+            def undecodable_logs(argv, **kwargs):
+                if argv == ["docker", "logs", egress_name] and kwargs["timeout"] == 5:
+                    raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "mock")
+                return docker(argv, **kwargs)
+
+            calls.clear()
+            self.assertEqual(sandbox.run_sandbox(args, env, docker=undecodable_logs,
+                                                 popen=popen, out=io.StringIO()), 0)
+            self.assertEqual(calls[-3:], sandbox.teardown_argvs(sandbox.names("run")))
+            usage = json.loads((root / "usage.json").read_text())
+            self.assertIsNone(usage["output_tokens"])
+
+            for entry in ("refresh-token", ".cache"):
+                extra = key_dir / entry
+                if entry == ".cache":
+                    extra.mkdir()
+                else:
+                    extra.write_text("synthetic refresh token")
+                calls.clear()
+                with self.assertRaisesRegex(sandbox.UsageError, "must contain only access-token"):
+                    sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO())
+                extra.rename(root / entry)
+                self.assertEqual(calls, [])
+
             proc.stdout = []
             proc.wait.return_value = 125
             self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 125)
@@ -133,11 +167,28 @@ class CodexAdapterTest(unittest.TestCase):
             usage = Path(tmp) / "usage.json"
             for upstream_cache, expected in [(12, 12), (None, None), (0, None)]:
                 with self.subTest(upstream_cache=upstream_cache):
-                    metrics = [{"tool_calls": 3, "cache_read_input_tokens": upstream_cache}]
+                    metrics = [{"tool_calls": 3, "cache_read_input_tokens": upstream_cache, "output_tokens": 0}]
                     sandbox._write_usage(usage, transcript, "codex", metrics, metrics_complete=True)
                     saved = json.loads(usage.read_text())
                     self.assertEqual(saved["cache_read_input_tokens"], expected)
                     self.assertEqual(saved["tool_calls"], 3)
+                    self.assertEqual(saved["output_tokens"], 0)
+
+    def test_missing_egress_output_cannot_fall_back_to_cli_total(self):
+        transcript = ['{"type":"turn.completed","usage":{"input_tokens":50,"output_tokens":1}}']
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = Path(tmp) / "usage.json"
+            for output in (None, True, -1, "3"):
+                with self.subTest(output=output):
+                    records = [{"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": output},
+                               {"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": 3}]
+                    sandbox._write_usage(usage, transcript, "codex", records, metrics_complete=True)
+                    saved = json.loads(usage.read_text())
+                    self.assertIsNone(saved["output_tokens"])
+                    self.assertEqual(saved["output_tokens_observed"], 3)
+                    self.assertEqual(saved["tool_calls"], 2)
+                    self.assertEqual(run.budget_exceeded(
+                        saved, {"tool_calls": 2, "output_tokens": 2}), ["output_tokens"])
 
     def test_shared_request_limit_omits_the_native_claude_turn_limit(self):
         args = sandbox.agent_argv(
@@ -271,7 +322,8 @@ class ResponsesEgressTest(unittest.TestCase):
         tool = {"type": "custom_tool_call", "call_id": "call-one"}
         events = [
             {"type": "response.output_item.done", "item": tool},
-            {"type": "response.completed", "response": {"output": [tool], "usage": {"input_tokens": 20}}},
+            {"type": "response.completed", "response": {"output": [tool],
+                                                        "usage": {"input_tokens": 20, "output_tokens": 5}}},
         ]
         with patch.object(egress, "_write_log") as log:
             metrics = egress._ResponsesMetrics()
@@ -279,7 +331,25 @@ class ResponsesEgressTest(unittest.TestCase):
             for offset in range(0, len(stream), 7):
                 metrics.feed(stream[offset:offset + 7])
             self.assertEqual(log.call_args_list, [call("responses tool observed\n"),
-                                                  call("responses metrics 1 missing\n")])
+                                                  call("responses metrics 1 missing 5\n")])
+
+    def test_completed_without_output_keeps_tool_count_and_usage(self):
+        for output in ({}, {"output": None}):
+            with self.subTest(output=output), patch.object(egress, "_write_log") as log:
+                metrics = egress._ResponsesMetrics()
+                events = [
+                    {"type": "response.output_item.done",
+                     "item": {"type": "function_call", "call_id": "call-one"}},
+                    {"type": "response.completed", "response": {
+                        "id": "resp", **output,
+                        "usage": {"input_tokens": 20, "input_tokens_details": {"cached_tokens": 7},
+                                  "output_tokens": 5, "total_tokens": 25}}},
+                ]
+                for event in events:
+                    metrics.feed(b"data: " + json.dumps(event).encode() + b"\n\n")
+                metrics.close()
+                expected = "responses metrics unavailable 1\n" if output else "responses metrics 1 7 5\n"
+                self.assertEqual(log.call_args_list, [call("responses tool observed\n"), call(expected)])
 
     def test_incomplete_wire_metrics_preserve_observed_lower_bound(self):
         with patch.object(egress, "_write_log") as log:
@@ -300,21 +370,22 @@ class ResponsesEgressTest(unittest.TestCase):
                     docker = Mock(return_value=SimpleNamespace(
                         returncode=0, stdout="ready 18888\n",
                         stderr="responses metrics started\n" * 2
-                               + "responses tool observed\n" * 4 + "responses metrics 3 5\n" + tail))
+                               + "responses tool observed\n" * 4 + "responses metrics 3 5 25\n" + tail))
                     records, complete, observed = sandbox._codex_metrics(docker, "egress")
                     sandbox._write_usage(usage, [], "codex", records,
                                          metrics_complete=complete, observed=observed)
                     saved = json.loads(usage.read_text())
                     self.assertIsNone(saved["tool_calls"])
+                    self.assertIsNone(saved["output_tokens"])
                     self.assertEqual(saved["tool_calls_observed"], 4)
                     self.assertEqual(run.budget_exceeded(
-                        saved, {"tool_calls": 2, "output_tokens": 20}), ["tool_calls"])
+                        saved, {"tool_calls": 2, "output_tokens": 20}), ["output_tokens", "tool_calls"])
 
     def test_upstream_error_bodies_never_reach_the_candidate(self):
         handler = egress._responses_handler("model", "unused", 1, 10, 65536)
         client = self.client()
         with patch.object(egress, "read_key", return_value="mock-bearer"), \
-                patch.object(egress.http.client, "HTTPSConnection") as connect, patch.object(egress, "_write_log"):
+                patch.object(egress.http.client, "HTTPSConnection") as connect, patch.object(egress, "_write_log") as log:
             upstream = connect.return_value
             reply = upstream.getresponse.return_value
             reply.status = 401
@@ -322,6 +393,8 @@ class ResponsesEgressTest(unittest.TestCase):
             handler(client)
             upstream.close.assert_called_once()
             reply.read1.assert_not_called()
+            self.assertIn(call("responses metrics started\n"), log.call_args_list)
+            self.assertIn(call("responses metrics unavailable 0\n"), log.call_args_list)
         client.sendall.assert_called_once()
         self.assertIn(b"401", client.sendall.call_args.args[0])
         self.assertNotIn(b"mock-bearer", client.sendall.call_args.args[0])

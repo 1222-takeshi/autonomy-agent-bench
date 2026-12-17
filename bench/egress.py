@@ -449,8 +449,12 @@ def _responses_body(client, model, max_head_bytes):
 
 
 
+def _token_count(value):
+    return str(value) if type(value) is int and 0 <= value < 10 ** 12 else "missing"
+
+
 class _ResponsesMetrics:
-    """Observe tool calls and cache usage without recording the response body."""
+    """Observe tool calls and token usage without recording the response body."""
 
     def __init__(self):
         self.pending = b""
@@ -493,7 +497,8 @@ class _ResponsesMetrics:
             self._tool(event.get("item"))
         elif event.get("type") == "response.completed":
             response = event.get("response")
-            output = response.get("output") if isinstance(response, dict) else None
+            # Codex は完了イベントの output を省略できる。ツールは先行イベントから数える。
+            output = response.get("output", []) if isinstance(response, dict) else None
             if not isinstance(output, list):
                 self.close()
                 return
@@ -502,10 +507,12 @@ class _ResponsesMetrics:
                 if self.finished:
                     return
             usage = response.get("usage")
-            details = usage.get("input_tokens_details") if isinstance(usage, dict) else None
+            if not isinstance(usage, dict):
+                usage = {}
+            details = usage.get("input_tokens_details")
             cached = details.get("cached_tokens") if isinstance(details, dict) else None
-            cache_count = str(cached) if type(cached) is int and 0 <= cached < 10 ** 12 else "missing"
-            _write_log("responses metrics %d %s\n" % (len(self.calls), cache_count))
+            _write_log("responses metrics %d %s %s\n"
+                       % (len(self.calls), _token_count(cached), _token_count(usage.get("output_tokens"))))
             self.finished = True
 
     def _tool(self, item):
@@ -542,6 +549,9 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
 
         # 上流へ送るヘッダーを組み直す。接続先は固定し、転送先変更やリダイレクトを許さない。
         upstream = http.client.HTTPSConnection("api.openai.com", 443, timeout=CONNECT_TIMEOUT)
+        metrics = _ResponsesMetrics()
+        _write_log("responses metrics started\n")
+        streaming = False
         try:
             upstream.connect()
             upstream.sock.settimeout(idle_timeout)
@@ -554,22 +564,18 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
                 status = response.status if 400 <= response.status <= 599 else 502
                 _respond(client, (_BAD_PREFIX % ("%d Upstream error" % status)).encode("ascii"))
                 _write_log("responses upstream status %d\n" % status)
-                upstream.close()
                 return
-        except (OSError, http.client.HTTPException):
-            upstream.close()
-            _log_reject(client, "responses", "bad_gateway")
-            _respond(client, BAD_GATEWAY)
-            return
-        metrics = _ResponsesMetrics()
-        _write_log("responses metrics started\n")
-        try:
+            streaming = True
             client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
             while chunk := response.read1(CHUNK_SIZE):
                 metrics.feed(chunk)
                 client.sendall(chunk)
         except (OSError, http.client.HTTPException):
-            _log_reject(client, "responses", "stream_interrupted")
+            if streaming:
+                _log_reject(client, "responses", "stream_interrupted")
+            else:
+                _log_reject(client, "responses", "bad_gateway")
+                _respond(client, BAD_GATEWAY)
         finally:
             metrics.close()
             upstream.close()

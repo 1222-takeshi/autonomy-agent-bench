@@ -70,7 +70,7 @@ Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候�
 #### ChatGPT プランのトークン準備
 
 1. 承認済みのベンチ専用 OAuth クライアントで [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) を実行し、対象ワークスペースのプラン利用許可と `chatgpt.tokens.use.direct` スコープを確認する。
-2. egress の UID 1000 が読める専用ディレクトリ（`0700`）に、アクセストークン単体を `access-token`（`0600`）として用意する。このディレクトリにはegress に渡す access token ファイルだけを置き、候補の workspace とリポジトリの外に保管する。標準 CLI の認証キャッシュ `auth.json`、ID token、refresh token は承認済み OAuth クライアント側で管理する。
+2. egress の UID 1000 が読める専用ディレクトリ（`0700`）に、アクセストークン単体を `access-token`（`0600`）として用意する。候補の workspace とリポジトリの外に保管し、起動時は `access-token` だけを置く。ランチャーは中身を読まずに権限とディレクトリの項目を検査し、余分な項目があれば起動を拒否する。標準 CLI の認証キャッシュ `auth.json`、ID token、refresh token は承認済み OAuth クライアント側で管理する。
 3. アクセストークンは有効期限の前に OAuth クライアント側で[更新](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#refreshing-tokens)し、同じディレクトリ内で `access-token` を原子的に差し替える。egress は読み取り専用でディレクトリをマウントし、リクエストごとにシンボリックリンクを拒否し、開いた対象が権限 `0600` の通常ファイルであることを確認して読む。候補の実行中もこの手順で更新できる。
 4. 本計測の前に承認済みアカウントでモデルの利用権限と隔離経路を確認する。ChatGPT プランの対象はアカウント・ワークスペースに依存する。API key を使う場合は `--client-auth api-key` とし、単体の `0600` のファイルを指定する。API 課金とモデル権限は別途確認する。
 
@@ -98,14 +98,15 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json` は候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）から host 側で作る。
+`usage.json` は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と、Codex の場合は egress の計測ログから host 側で作る。
 container の中のファイルからは書き換えられない。
 - Claude Code は `tool_use` を数え、最後の `result.usage.cache_read_input_tokens` を転記する。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
-- Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。egress はレスポンスごとの件数とキャッシュ読取数を記録する。SSE が不完全な場合は `tool_calls` を `null` にし、確認できた件数を `tool_calls_observed` に記録する。超過を確認できた試行は予算超過として記録する。予算内か確認できない試行は採点せず `infra_error` とする。Code Mode 内部で実行する個別のシェル操作とは異なる。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
+- Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
+- egress はレスポンスごとにツール回数・キャッシュ読取数・出力トークン数を記録する。Codex の出力予算には全上流試行の `usage.output_tokens` の合計を使う。欠損のある予算指標は `null` とし、確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録する。下限で超過を確認できた試行は予算超過として記録する。予算内か確認できない試行は採点せず `infra_error` とする。
 
 ## 残る限界
 
-- **tokens は申告値。** tokens はクライアントが報告する値で、モデルの endpoint 側では測っていない。
+- **tokens は申告値。** 候補 CLI または上流 Responses API が報告した使用量を記録する。
 - **endpoint は信頼が前提。** Claude Code の中継は上流応答をそのまま返し、Codex の中継は固定の OpenAI Responses からの成功 SSE を返す。いずれも認証ヘッダーを応答に含めない上流を前提とする。
 - **採点の限界は残る。** agent はビルドとテストを `/work` で自由に実行できる。採点は bundle を展開し直した workspace で別に行うため、`/work` の生成物は採点に入らない。採点器そのものの限界は [verify.md](verify.md#限界) を参照。
