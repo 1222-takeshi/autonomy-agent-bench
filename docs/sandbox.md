@@ -106,7 +106,7 @@ container の中のファイルからは書き換えられない。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
 - Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
 - egress は生成応答ごとにツール回数・入出力トークン数・キャッシュ読取数・実応答モデルを記録する。入出力トークン数とツール回数には候補が egress へ直接送った生成リクエストも含める。入力トークン数は全生成応答の上流計測が揃えば合計し、欠損時は `null` とする。トークン数照会と送信前の接続失敗は上流試行数に含め、出力とツール呼び出しは 0 として記録する。停止時に egress が出力する総試行数と照合し、生成の完了が一度も確認できない場合や、送信開始後の中断・ログ欠損で使用量を確定できない場合は、該当する予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
-- 実応答モデルは、Claude Code では Messages 応答の `model`、Codex では上流の HTTP `OpenAI-Model` と SSE 内のモデルヘッダーを照合する。全生成応答で実応答モデルを特定でき、同じ値なら `sandbox.json` の `response_model` に記録する。モデルの欠損、HTTP と SSE の不一致、生成応答間の混在があれば `null` とする。要求モデルは `model` に記録する。[Codex の SSE 実装](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/codex-api/src/sse/responses.rs#L195-L213)
+- 実応答モデルは、Claude Code では Messages 応答の `model` から取得する。Codex では SSE の `response.completed` に含まれる `response.model`、上流の HTTP `OpenAI-Model`、SSE 内のモデルヘッダーのうち取得できた値が一致すれば採用する。全生成応答で実応答モデルを特定でき、同じ値なら `sandbox.json` の `response_model` に記録する。モデルを特定できない応答や生成応答間の不一致があれば `null` とする。要求モデルは `model` に記録する。[OpenAI Responses SSE 仕様](https://developers.openai.com/api/reference/resources/responses/streaming-events#responsecompleted) · [Codex の SSE 実装](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/codex-api/src/sse/responses.rs#L195-L213)
 - 両クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
 
 ## 残る限界

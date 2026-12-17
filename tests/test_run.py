@@ -367,6 +367,33 @@ class CliOutcomes(RunnerCase):
         self.assertFalse(record["agent_result"]["started"])
         self.assertFalse(self.verify_called())
 
+    def test_invalid_sandbox_endpoint_is_redacted_in_stderr_and_manifest(self):
+        agent = self.tmp / "sandbox.json"
+        key = self.tmp / "fixture-key"
+        key.touch(mode=0o600)
+        valid = "https://api.openai.com"
+        for index, (option, separator, invalid) in enumerate((
+                ("--endpoint", "", "https://fixture-user:fixture-password@example.test"),
+                ("--endpoint", "=", "https://example.test?token=fixture-query"),
+                ("--end", "=", "https://example.test/path-fixture"))):
+            with self.subTest(option=option, separator=separator):
+                tail = [option + separator + invalid] if separator else [option, invalid]
+                argv = [sys.executable, "-m", "bench.sandbox", "--agent-image", "agent:img",
+                        "--egress-image", "egress:img", "--key-file", str(key), "--model", "fixture",
+                        "--max-requests", "1", "--endpoint", valid, *tail]
+                agent.write_text(json.dumps({"name": "sandbox", "argv": argv}))
+                with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+                    self.assertEqual(self.cli(agent=agent, run_id=f"bad-endpoint-{index}"), 3)
+                self.assertEqual((self.run_dir / "agent.stderr").read_text(), "invalid endpoint\n")
+                record = self.record()
+                hidden = option + "=<invalid-endpoint>" if separator else "<invalid-endpoint>"
+                for field in ("argv", "launcher_argv"):
+                    saved = record["agent"][field]
+                    self.assertIn(valid, saved)
+                    self.assertIn(hidden, saved)
+                    self.assertNotIn(invalid, " ".join(saved))
+                self.assertFalse(record["graded"])
+
     def test_recognized_sandbox_without_evidence_is_ungraded(self):
         agent = self.tmp / "sandbox.json"
         for index, invocation in enumerate((

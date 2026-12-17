@@ -567,9 +567,6 @@ class _ResponsesMetrics(_StreamMetrics):
         self.model_conflict = False
 
     def observe_model(self, value):
-        # Codex は SSE ヘッダーの配列では先頭要素を参照する。
-        while isinstance(value, list) and value:
-            value = value[0]
         if (not isinstance(value, str) or not re.fullmatch(MODEL_ID_PATTERN, value)
                 or self.model not in (None, value)):
             self.model_conflict = True
@@ -582,6 +579,9 @@ class _ResponsesMetrics(_StreamMetrics):
             if isinstance(headers, dict):
                 for name, value in headers.items():
                     if name.lower() in RESPONSE_MODEL_HEADERS:
+                        # Codex は SSE ヘッダーの配列では先頭要素を参照する。
+                        while isinstance(value, list) and value:
+                            value = value[0]
                         self.observe_model(value)
         kind = event.get("type")
         if kind == "response.output_item.done":
@@ -594,6 +594,8 @@ class _ResponsesMetrics(_StreamMetrics):
                 # 終了時の使用量は有効でも、ツール列は途中までしか観測できない。
                 self._log_usage(response, partial=True)
                 return
+            if "model" in response:
+                self.observe_model(response["model"])
             # Codex は完了イベントの output を省略できる。ツールは先行イベントから数える。
             output = response.get("output", [])
             if not isinstance(output, list):

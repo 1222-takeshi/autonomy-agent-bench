@@ -91,7 +91,7 @@ agent 定義の例:
 
 - ケース・catalog・bundle・採点テストの hash。
 - image、予算、agent の名前・argv・`info`。
-- 隔離実行では、資格情報パスを伏せた実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
+- 隔離実行では、実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.argv` と `agent.launcher_argv` では資格情報パスと URL 検証で拒否された `--endpoint` の値を伏せる。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
 - 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 採点の要約と `verify.json` の hash。
 - 時刻、Python の版。

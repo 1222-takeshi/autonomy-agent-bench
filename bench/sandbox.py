@@ -137,18 +137,20 @@ def parse_endpoint(url):
     """
     match = ENDPOINT_RE.fullmatch(url or "")
     if not match:
-        raise UsageError("invalid endpoint: " + repr(url))
+        raise UsageError("invalid endpoint")
     scheme = match.group("scheme")
     host = match.group("host")
     port_str = match.group("port")
-    if scheme == "https":
-        port = 443 if port_str is None else int(port_str)
-    else:
-        if port_str is None:
-            raise UsageError("invalid endpoint: " + repr(url))
+    if port_str is None:
+        if scheme == "http":
+            raise UsageError("invalid endpoint")
+        return (scheme, host, 443)
+    try:
         port = int(port_str)
+    except ValueError:
+        raise UsageError("invalid port in endpoint") from None
     if not 1 <= port <= 65535:
-        raise UsageError("invalid port in endpoint: " + repr(url))
+        raise UsageError("invalid port in endpoint")
     return (scheme, host, port)
 
 

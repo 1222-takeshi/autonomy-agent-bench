@@ -378,17 +378,28 @@ def _write_manifest(path, manifest):
 
 
 def _redact_agent_argv(argv):
-    """Redact the split and equals forms of the sandbox credential option."""
-    saved = []
-    args = iter(argv)
-    for arg in args:
-        option, separator, _ = arg.partition("=")
-        if option.startswith("--k") and "--key-file".startswith(option):
-            saved.append(option + separator + "<credential>" if separator else option)
-            if not separator and next(args, None) is not None:
-                saved.append("<credential>")
-        else:
-            saved.append(arg)
+    """Redact credential paths and rejected endpoints, including abbreviated options."""
+    saved = list(argv)
+    for index, arg in enumerate(argv):
+        option, separator, value = arg.partition("=")
+        is_key = option.startswith("--k") and "--key-file".startswith(option)
+        is_endpoint = option.startswith("--en") and "--endpoint".startswith(option)
+        if not (is_key or is_endpoint):
+            continue
+        if not separator:
+            index += 1
+            if index == len(argv) or argv[index].startswith("--"):
+                continue
+            value = argv[index]
+        replacement = "<credential>"
+        if is_endpoint:
+            try:
+                sandbox_launcher.parse_endpoint(value)
+            except sandbox_launcher.UsageError:
+                replacement = "<invalid-endpoint>"
+            else:
+                continue
+        saved[index] = option + separator + replacement if separator else replacement
     return saved
 
 

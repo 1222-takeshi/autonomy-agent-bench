@@ -476,20 +476,26 @@ class ResponsesEgressTest(unittest.TestCase):
         self.assertEqual(budget.close(), 0)
 
     def test_codex_reconciles_http_and_sse_model_evidence(self):
-        for headers, sse_models, expected in (
-            (["served-model"], [], "served-model"),
-            ([], [{"OpenAI-Model": "served-model"}], "served-model"),
-            (["served-model"], [{"X-OpenAI-Model": ["served-model"]}], "served-model"),
-            ([], [{"openai-model": "served-model"}, {"openai-model": "other-model"}], "-"),
-            (["served-model"], [{"openai-model": "other-model"}], "-"),
-            (["served-model", "other-model"], [{"openai-model": "served-model"}], "-"),
-            (["invalid model"], [], "-"),
-            (["served-model"], [{"openai-model": "invalid model"}], "-"),
-            ([], [], "-"),
+        for headers, sse_models, body_model, expected in (
+            (["served-model"], [], {}, "served-model"),
+            ([], [{"OpenAI-Model": "served-model"}], {}, "served-model"),
+            (["served-model"], [{"X-OpenAI-Model": ["served-model"]}],
+             {"model": "served-model"}, "served-model"),
+            ([], [], {"model": "served-model"}, "served-model"),
+            (["other-model"], [], {"model": "served-model"}, "-"),
+            ([], [{"openai-model": "other-model"}], {"model": "served-model"}, "-"),
+            ([], [{"openai-model": "served-model"}, {"openai-model": "other-model"}],
+             {"model": "served-model"}, "-"),
+            (["served-model"], [{"openai-model": "other-model"}], {}, "-"),
+            (["served-model", "other-model"], [{"openai-model": "served-model"}], {}, "-"),
+            (["invalid model"], [], {"model": "served-model"}, "-"),
+            (["served-model"], [{"openai-model": "invalid model"}], {}, "-"),
+            (["served-model"], [], {"model": ["served-model"]}, "-"),
+            ([], [], {}, "-"),
         ):
-            with self.subTest(headers=headers, sse_models=sse_models):
+            with self.subTest(headers=headers, sse_models=sse_models, body_model=body_model):
                 start = [{"type": "response.created", "response": {"headers": h}} for h in sse_models[:-1]]
-                completed = {"type": "response.completed", "response": {"model": "model", "usage": {
+                completed = {"type": "response.completed", "response": {**body_model, "usage": {
                     "input_tokens": 20, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 0},
                 }}}
                 if sse_models:
