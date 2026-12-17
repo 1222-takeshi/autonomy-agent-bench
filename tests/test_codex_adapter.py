@@ -167,6 +167,20 @@ class CodexAdapterTest(unittest.TestCase):
                 extra.rename(root / entry)
                 self.assertEqual(calls, [])
 
+            replay = SimpleNamespace(**vars(args))
+            replay.agent_image = saved["agent_image"]["id"]
+            replay.egress_image = saved["egress_image"]["id"]
+            image_ids.update({
+                replay.agent_image: replay.agent_image, replay.egress_image: replay.egress_image,
+                "agent:alg-001": "sha256:" + "c" * 64, "egress:tag": "sha256:" + "d" * 64,
+            })
+            calls.clear()
+            self.assertEqual(sandbox.run_sandbox(replay, env, docker=docker, popen=popen, out=io.StringIO()), 0)
+            inspected = [argv[-1] for argv in calls if argv[1:3] == ["image", "inspect"]]
+            self.assertEqual(inspected, [replay.agent_image, replay.egress_image])
+            self.assertIn(replay.agent_image, popen.call_args.args[0])
+            self.assertIn(replay.egress_image, next(argv for argv in calls if "--network-alias" in argv))
+
             proc.stdout = []
             proc.wait.return_value = 125
             self.assertEqual(sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO()), 125)
@@ -562,8 +576,7 @@ class ResponsesEgressTest(unittest.TestCase):
                 streaming.feed(b"data: " + json.dumps(event).encode() + b"\n\n")
             streaming.close()
             plain = egress._MessagesMetrics()
-            plain.message(json.dumps({"type": "message", "content": [], "model": "claude-served",
-                                      "usage": usage}), count_tokens=False)
+            plain.message({"type": "message", "content": [], "model": "claude-served", "usage": usage})
             plain.close()
         self.assertEqual(log.call_args_list, [call("messages metrics partial 0 missing missing missing claude-served\n")] * 2)
 
@@ -591,6 +604,10 @@ class ResponsesEgressTest(unittest.TestCase):
                 client = Mock()
                 payload = json.dumps({
                     "model": "claude-test", "tools": [{"name": "Bash", "input_schema": {"type": "object"}}],
+                    "context_management": {"edits": [
+                        {"type": "clear_thinking_20251015", "keep": {"type": "thinking_turns", "value": 1}},
+                        {"type": "clear_tool_uses_20250919"},
+                    ]},
                     "messages": [{"role": "assistant", "content": [
                         {"type": "tool_use", "id": "toolu_test", "name": "Bash", "input": {}}
                     ]}, {"role": "user", "content": [
@@ -630,6 +647,47 @@ class ResponsesEgressTest(unittest.TestCase):
                 self.assertEqual(budget.close(), 1)
                 self.assertFalse(budget.admit())
                 connect.assert_called_once()
+
+    def test_failed_token_count_keeps_generation_metrics_complete(self):
+        payload = b'{"model":"claude-test","messages":[]}'
+        body = (b'{"type":"message","model":"claude-served","content":[],'
+                b'"usage":{"input_tokens":9,"output_tokens":5,"cache_read_input_tokens":0}}')
+        for failed_reply, status in (
+            (b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n", b"429"),
+            (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1\r\n\r\n{", b"502"),
+            (None, b"502"),
+        ):
+            with self.subTest(failed_reply=failed_reply):
+                connect = MagicMock()
+                failed, success = MagicMock(), MagicMock()
+                failed.__enter__.return_value.makefile.return_value = io.BytesIO(failed_reply or b"")
+                success.__enter__.return_value.makefile.return_value = io.BytesIO(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                connect.side_effect = [failed if failed_reply else OSError("connection failed"), success]
+                budget = egress._AttemptBudget(2)
+                handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                                   connect, "x-api-key", 443, budget, model="claude-test")
+                with patch.object(egress, "_write_log") as log:
+                    for request_path, expected_status in (
+                        (egress.COUNT_TOKENS_PATH, status),
+                        (egress.MESSAGES_PATH, b"200"),
+                    ):
+                        client = Mock()
+                        client.recv.return_value = (
+                            b"POST " + request_path + b" HTTP/1.1\r\nHost: egress\r\n"
+                            b"Content-Length: %d\r\n\r\n" % len(payload) + payload)
+                        handler(client)
+                        client.sendall.assert_called_once()
+                        self.assertTrue(client.sendall.call_args.args[0].startswith(b"HTTP/1.1 " + expected_status))
+                    self.assertEqual(budget.close(), 2)
+                lines = "".join(entry.args[0] for entry in log.call_args_list) + "egress attempts 2\n"
+                docker = Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=lines))
+                records, complete, observed = sandbox._egress_metrics(docker, "egress", "messages")
+                self.assertTrue(complete)
+                self.assertEqual(observed, 0)
+                self.assertEqual(records[0]["kind"], "token_count")
+                self.assertEqual(records[1]["output_tokens"], 5)
 
     def test_retry_recovers_only_when_first_attempt_failed_before_sending(self):
         body = b'{"type":"message","content":[],"usage":{"cache_read_input_tokens":0,"output_tokens":5}}'
@@ -713,6 +771,11 @@ class ResponsesEgressTest(unittest.TestCase):
             {"tools": [None]},
             {"mcp_servers": [{"type": "url", "url": "https://example.test"}]},
             {"container": "container-id"},
+            {"context_management": None},
+            {"context_management": {"edits": "clear_thinking_20251015"}},
+            {"context_management": {"edits": [{"type": ["clear_thinking_20251015"]}]}},
+            {"context_management": {"edits": [{"type": "clear_thinking_20251015"},
+                                              {"type": "compact_20260112"}]}},
             {"messages": [{"role": "user", "content": [{"type": "tool_result", "content": [
                 {"type": "image", "source": {"type": "url", "url": "https://example.test"}}
             ]}]}]},

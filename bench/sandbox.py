@@ -374,8 +374,10 @@ def _network_isolated(docker, name):
     if result.returncode != 0:
         return False
     network, = json.loads(result.stdout)
+    # Docker 28.0 は未割当の IPv6 ゲートウェイを "<nil>" と表示することがある。
     return (network["Internal"] is True and network["Driver"] == "bridge"
-            and not any(config.get("Gateway") for config in network["IPAM"]["Config"]))
+            and all(config.get("Gateway") in (None, "", "<nil>")
+                    for config in network["IPAM"]["Config"]))
 
 
 def _egress_src():

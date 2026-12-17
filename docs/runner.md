@@ -98,7 +98,7 @@ agent 定義の例:
 
 run ディレクトリで `sha256sum -c run.json.sha256` を実行すると、マニフェストを照合できる。argv にローカルのパスが含まれる場合があるため、`run.json` は非公開で保管する。
 
-再試行で元の `agent.launcher_argv` を agent 定義の `argv` に使う場合は、伏せた資格情報パスを実行用の値に置き換える。明示した `bench/sandbox.py` と同じ保存先にある関連ファイルを再試行の `sandbox/` にコピーし、そのコピーから起動する。相対パスは runner を起動したディレクトリから解決する。
+再試行で元の `agent.launcher_argv` を agent 定義の `argv` に使う場合は、伏せた資格情報パスを実行用の値に置き換える。タグが更新されても同じイメージで実行できるよう、`--agent-image` には `agent.sandbox.agent_image.id`、`--egress-image` には `agent.sandbox.egress_image.id` の `sha256:` で始まる記録値を指定する。両方の ID がローカルに揃っていることを確認する。明示した `bench/sandbox.py` と同じ保存先にある関連ファイルを再試行の `sandbox/` にコピーし、そのコピーから起動する。相対パスは runner を起動したディレクトリから解決する。
 
 ## 集計
 

@@ -474,6 +474,16 @@ class RunSandboxTests(RunSandboxCase):
                                     ("docker", ["docker", "logs", NAMES["egress"]])])
         self.assertEqual(seq[8:], [("docker", argv) for argv in TEARDOWN])
 
+    def test_unassigned_docker_28_ipv6_gateway_allows_startup(self):
+        self.network_inspect = json.dumps([{
+            "Internal": True, "Driver": "bridge",
+            "IPAM": {"Config": [{"Subnet": "192.0.2.0/24"},
+                                {"Subnet": "2001:db8::/64", "Gateway": "<nil>"}]},
+        }])
+        self.assertEqual(self.run_it([result()], 0), 0)
+        self.assertIn("popen", [kind for kind, _ in self.seq()])
+        self.assert_torn_down()
+
     def test_gateway_address_aborts_before_starting_containers(self):
         self.network_inspect = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{"Gateway": "192.0.2.1"}]}}]'
         self.assertEqual(self.run_it([result()]), 3)

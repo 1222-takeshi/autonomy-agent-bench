@@ -45,7 +45,7 @@ RESPONSES_FAILURE = (
 )
 MESSAGES_FIELDS = frozenset({
     "model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
-    "thinking", "output_config", "metadata", "stop_sequences",
+    "thinking", "output_config", "metadata", "stop_sequences", "context_management",
     "temperature", "top_k", "top_p", "service_tier", "cache_control", "speed",
 })
 RESPONSES_FIELDS = frozenset({
@@ -679,15 +679,9 @@ class _MessagesMetrics(_StreamMetrics):
             self._record(self.cached, self.output, self.input_tokens, partial=not (
                 kind == "message_stop" and self.started and self.final_usage))
 
-    def message(self, data, *, count_tokens):
-        doc = json.loads(data)
-        if not isinstance(doc, dict):
-            return
-        if count_tokens:
-            if _token_count(doc.get("input_tokens")) != "missing":
-                self.record_no_generation("token_count")
-            return
-        if doc.get("type") != "message" or not isinstance(doc.get("content"), list):
+    def message(self, doc):
+        if (not isinstance(doc, dict) or doc.get("type") != "message"
+                or not isinstance(doc.get("content"), list)):
             return
         self.model = doc.get("model")
         usage_valid = self._usage(doc.get("usage"))
@@ -717,6 +711,15 @@ def _validate_messages(request, model):
     if (not isinstance(request, dict) or request.keys() - MESSAGES_FIELDS
             or request.get("model") != model):
         raise ValueError("invalid Messages payload")
+    if "context_management" in request:
+        context = request["context_management"]
+        # 履歴の削除だけを許可し、追加生成を伴うコンパクションは拒否する。
+        edit_types = ("clear_thinking_20251015", "clear_tool_uses_20250919")
+        if (not isinstance(context, dict) or context.keys() != {"edits"}
+                or not isinstance(context["edits"], list)
+                or not all(isinstance(edit, dict) and edit.get("type") in edit_types
+                           for edit in context["edits"])):
+            raise ValueError("invalid Messages context management")
     tools = request.get("tools", [])
     if not isinstance(tools, list) or not all(
             isinstance(tool, dict) and tool.get("type", "custom") == "custom"
@@ -791,6 +794,10 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
             return
         _write_log("messages metrics started\n")
         metrics = _MessagesMetrics()
+        count_tokens = path == COUNT_TOKENS_PATH
+        if count_tokens:
+            # 照会は成否にかかわらず生成を伴わず、上流試行数には含める。
+            metrics.record_no_generation("token_count")
         streaming = False
         sending = False
         try:
@@ -817,13 +824,15 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
                         data = response.read(MAX_PAYLOAD_BYTES + 1)
                         if len(data) > MAX_PAYLOAD_BYTES or response.length not in (None, 0):
                             raise ValueError("incomplete Messages response")
-                        metrics.message(data, count_tokens=path == COUNT_TOKENS_PATH)
+                        doc = json.loads(data)
+                        if not count_tokens:
+                            metrics.message(doc)
                         client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                                        b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
                     else:
                         raise ValueError("unsupported Messages response type")
         except (OSError, http.client.HTTPException, ValueError, RecursionError):
-            if not sending:
+            if not sending and not count_tokens:
                 metrics.record_no_generation("not_sent")
             if not streaming:
                 _respond(client, BAD_GATEWAY)
