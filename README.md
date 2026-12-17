@@ -4,9 +4,19 @@
 
 A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-## Results Policy (Updated 26/12/17)
+## Model Comparison & Operating Policy (Updated 26/12/17)
 
-Model comparisons are withheld until the runner verifies scoring boundaries and reproducibility. The [run records archive](docs/run-records.md) preserves raw run observations for reference. These records cannot be used to compare or rank models.
+Each table includes only reproducible configurations with complete grading and required metrics for all four cases, identical evaluation settings, and the same number of attempts per case. See the [run records archive](docs/run-records.md) for the full history.
+
+| Model | Run setup | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Source |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Claude Haiku 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
+| Claude Sonnet 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
+
+[haiku-oct]: docs/run-records.md#haiku-oct
+[sonnet-oct]: docs/run-records.md#sonnet-oct
+
+Fractions show passes out of graded attempts. When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
 
 ## Cases
 
