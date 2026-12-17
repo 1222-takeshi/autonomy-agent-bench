@@ -37,9 +37,10 @@ MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 MESSAGES_PATH = b"/v1/messages"
 COUNT_TOKENS_PATH = MESSAGES_PATH + b"/count_tokens"
 CLAUDE_TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite")
+MODEL_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}"
 MESSAGES_FIELDS = frozenset({
     "model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
-    "thinking", "output_config", "context_management", "metadata", "stop_sequences",
+    "thinking", "output_config", "metadata", "stop_sequences",
     "temperature", "top_k", "top_p", "service_tier", "cache_control", "speed",
 })
 RESPONSES_FIELDS = frozenset({
@@ -498,6 +499,7 @@ class _StreamMetrics:
         self.pending = b""
         self.data = bytearray()
         self.calls = set()
+        self.model = None
         self.finished = False
 
     def feed(self, chunk):
@@ -531,10 +533,13 @@ class _StreamMetrics:
             self.finished = True
             _write_log("%s metrics unavailable %d\n" % (self.prefix, len(self.calls)))
 
-    def _record(self, cached, output, *, partial=False):
-        _write_log("%s metrics%s %d %s %s\n" % (
+    def _record(self, cached, output, input_tokens, *, partial=False):
+        model = self.model
+        if not isinstance(model, str) or not re.fullmatch(MODEL_ID_PATTERN, model):
+            model = "-"
+        _write_log("%s metrics%s %d %s %s %s %s\n" % (
             self.prefix, " partial" if partial else "", len(self.calls),
-            _token_count(cached), _token_count(output)))
+            _token_count(cached), _token_count(output), _token_count(input_tokens), model))
         self.finished = True
 
     def record_no_generation(self, reason):
@@ -582,7 +587,8 @@ class _ResponsesMetrics(_StreamMetrics):
             usage = {}
         details = usage.get("input_tokens_details")
         cached = details.get("cached_tokens") if isinstance(details, dict) else None
-        self._record(cached, usage.get("output_tokens"), partial=partial)
+        self._record(cached, usage.get("output_tokens"), usage.get("input_tokens"),
+                     partial=partial)
 
     def _tool(self, item):
         if isinstance(item, dict) and item.get("type") in ("function_call", "custom_tool_call"):
@@ -596,13 +602,19 @@ class _MessagesMetrics(_StreamMetrics):
         super().__init__()
         self.started = False
         self.final_usage = False
-        self.cached = self.output = None
+        self.cached = self.output = self.input_tokens = None
 
     def _usage(self, usage):
         if not isinstance(usage, dict):
             return False
+        # 想定外の複数生成でトップレベルのトークン数を確定しない。
+        if "iterations" in usage:
+            self.close()
+            return False
         if "cache_read_input_tokens" in usage:
             self.cached = usage["cache_read_input_tokens"]
+        if "input_tokens" in usage:
+            self.input_tokens = usage["input_tokens"]
         output = usage.get("output_tokens")
         if _token_count(output) == "missing" or (self.output is not None and output < self.output):
             return False
@@ -611,6 +623,8 @@ class _MessagesMetrics(_StreamMetrics):
 
     def _tool(self, block):
         if not isinstance(block, dict):
+            self.close()
+        elif block.get("type") in ("compaction", "fallback"):
             self.close()
         elif block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use"):
             self._call(block.get("id"))
@@ -623,6 +637,7 @@ class _MessagesMetrics(_StreamMetrics):
                 self.close()
                 return
             self.started = True
+            self.model = message.get("model")
             self._usage(message.get("usage"))
         elif kind == "content_block_start":
             if self.started:
@@ -635,7 +650,7 @@ class _MessagesMetrics(_StreamMetrics):
             else:
                 self.close()
         elif kind in ("message_stop", "error"):
-            self._record(self.cached, self.output, partial=not (
+            self._record(self.cached, self.output, self.input_tokens, partial=not (
                 kind == "message_stop" and self.started and self.final_usage))
 
     def message(self, data, *, count_tokens):
@@ -648,16 +663,19 @@ class _MessagesMetrics(_StreamMetrics):
             return
         if doc.get("type") != "message" or not isinstance(doc.get("content"), list):
             return
+        self.model = doc.get("model")
         usage_valid = self._usage(doc.get("usage"))
+        if self.finished:
+            return
         for block in doc["content"]:
             self._tool(block)
             if self.finished:
                 return
-        self._record(self.cached, self.output, partial=not usage_valid)
+        self._record(self.cached, self.output, self.input_tokens, partial=not usage_valid)
 
     def close(self):
         if not self.finished:
-            self._record(self.cached, self.output, partial=True)
+            self._record(self.cached, self.output, self.input_tokens, partial=True)
 
 
 def _messages_content(content, block_types):
@@ -680,8 +698,7 @@ def _validate_messages(request, model):
             for tool in tools):
         raise ValueError("invalid Messages tools")
     messages = request.get("messages")
-    block_types = ("text", "thinking", "redacted_thinking", "tool_use", "tool_result",
-                   "compaction")
+    block_types = ("text", "thinking", "redacted_thinking", "tool_use", "tool_result")
     if (not _messages_content(request.get("system", ""), ("text",))
             or not isinstance(messages, list) or not all(
                 isinstance(message, dict) and _messages_content(message.get("content"), block_types)
@@ -837,6 +854,8 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
                 _respond(client, (_BAD_PREFIX % ("%d Upstream error" % status)).encode("ascii"))
                 _write_log("responses upstream status %d\n" % status)
                 return
+            models = response.headers.get_all("OpenAI-Model", ())
+            metrics.model = models[0] if len(models) == 1 else None
             streaming = True
             client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
             while chunk := response.read1(CHUNK_SIZE):

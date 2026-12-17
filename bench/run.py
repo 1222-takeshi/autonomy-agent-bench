@@ -481,8 +481,8 @@ def _record_sandbox(ctx, sandbox, args):
                 files[filename] = workspace.sha256_file(path)
 
 
-def _sandbox_invocation(argv):
-    """Find the Python entry point after interpreter options."""
+def _sandbox_args(argv):
+    """Return launcher arguments when argv names the sandbox Python entry point."""
     args = iter(argv[1:])
     for arg in args:
         if arg == "--":
@@ -494,15 +494,24 @@ def _sandbox_invocation(argv):
         if mode:
             option, attached = mode.groups()
             if option == "c":
-                return False
+                return None
             value = attached or next(args, "")
             if option == "m":
-                return value == "bench.sandbox"
+                return list(args) if value == "bench.sandbox" else None
         elif arg == "--check-hash-based-pycs":
             next(args, None)
     else:
-        return False
-    return Path(arg).parts[-2:] == ("bench", "sandbox.py")
+        return None
+    return list(args) if Path(arg).parts[-2:] == ("bench", "sandbox.py") else None
+
+
+def _agent_command(argv, workspace_dir):
+    launcher_args = _sandbox_args(argv)
+    if launcher_args is None:
+        return argv, workspace_dir, False
+    # 作業ツリー内のランチャーを固定し、bundle と環境変数を Python の探索から外す。
+    launcher = Path(sandbox_launcher.__file__).resolve()
+    return [sys.executable, "-Esu", str(launcher), *launcher_args], launcher.parent.parent, True
 
 
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
@@ -530,12 +539,12 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_OUTPUT_TOKENS": str(limits["output_tokens"]),
         "BENCH_TOOL_CALLS": str(limits["tool_calls"]),
     }
-    is_sandbox = _sandbox_invocation(agent["argv"])
+    argv, cwd, is_sandbox = _agent_command(agent["argv"], workspace_dir)
     sandbox_id = uuid.uuid4().hex
     bench_vars["BENCH_SANDBOX_ID"] = sandbox_id
     env = agent_env(agent, bench_vars, os.environ)
     agent_result = run_agent(
-        agent["argv"], workspace_dir, env,
+        argv, cwd, env,
         run_dir / "agent.stdout", run_dir / "agent.stderr",
         limits["wall_seconds"], args.kill_grace)
 
@@ -543,7 +552,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     measured_sandbox = (sandbox or {}).get("sandbox_id") == sandbox_id
     cleanup_verified = sandbox.get("sandbox_cleanup_verified") if measured_sandbox else None
     if (is_sandbox or measured_sandbox) and cleanup_verified is not True:
-        docker = partial(subprocess.run, cwd=workspace_dir, env=env)
+        docker = partial(subprocess.run, cwd=cwd, env=env)
         verified = sandbox_launcher.cleanup(docker, sandbox_launcher.names(sandbox_id))
         if cleanup_verified is False or not verified:
             agent_result["sandbox_cleanup_failed"] = True

@@ -17,13 +17,13 @@ from pathlib import Path
 
 if __package__:
     from . import codex
-    from .egress import CLAUDE_TOOLS
+    from .egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
 else:
     import codex
-    from egress import CLAUDE_TOOLS
+    from egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 RULES_VERSION = 1
 EGRESS_PORT = 18888
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
@@ -507,6 +507,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     if client == "codex" and not manifest_file:
         manifest_file = Path(env["BENCH_USAGE_FILE"]).with_name("sandbox.json")
     evidence = {"candidate_started": False, "client": client, "model": args.model,
+                "response_model": None,
                 "client_auth": client_auth, "reasoning_effort": effort}
     if sandbox_id:
         evidence["sandbox_id"] = sandbox_id
@@ -645,8 +646,11 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                 if manifest_file:
                     evidence["sandbox_cleanup_verified"] = cleanup_verified
                     _write_json(manifest_file, evidence)
-        _write_usage(usage_file, transcript, client, metrics,
-                     metrics_complete=metrics_complete, observed=observed)
+        response_model = _write_usage(usage_file, transcript, client, metrics,
+                                      metrics_complete=metrics_complete, observed=observed)
+        if manifest_file and response_model is not None:
+            evidence["response_model"] = response_model
+            _write_json(manifest_file, evidence)
         return code if cleanup_verified else 3
     finally:
         signal.signal(signal.SIGTERM, old_term)
@@ -663,6 +667,9 @@ def _egress_metrics(docker, name, prefix):
     totals = []
     opened = observed = 0
     lines = ((result.stdout or "") + "\n" + (getattr(result, "stderr", None) or "")).splitlines()
+    count_pattern = r"(missing|[0-9]{1,12})"
+    generation = re.compile(prefix + r" metrics( partial)? ([0-9]{1,12}) "
+                            + " ".join([count_pattern] * 3) + rf" (-|{MODEL_ID_PATTERN})")
     for line in lines:
         if line == prefix + " metrics started":
             opened += 1
@@ -671,14 +678,16 @@ def _egress_metrics(docker, name, prefix):
         total = re.fullmatch(r"egress attempts ([0-9]{1,12})", line)
         if total:
             totals.append(int(total[1]))
-        match = re.fullmatch(
-            prefix + r" metrics( partial)? ([0-9]{1,12}) (missing|[0-9]{1,12}) (missing|[0-9]{1,12})", line)
+        match = generation.fullmatch(line)
         if match:
-            metrics.append({"tool_calls": int(match[2]),
-                            "cache_read_input_tokens": None if match[3] == "missing" else int(match[3]),
-                            "output_tokens": None if match[4] == "missing" else int(match[4])})
-            if match[1]:
-                metrics[-1]["incomplete"] = True
+            partial, calls, cached, output, input_tokens, model = match.groups()
+            item = {"tool_calls": int(calls), "response_model": None if model == "-" else model}
+            for key, value in (("cache_read_input_tokens", cached), ("output_tokens", output),
+                               ("input_tokens", input_tokens)):
+                item[key] = None if value == "missing" else int(value)
+            if partial:
+                item["incomplete"] = True
+            metrics.append(item)
         no_generation = re.fullmatch(prefix + r" metrics (not_sent|token_count)", line)
         if no_generation and (no_generation[1] == "not_sent" or prefix == "messages"):
             metrics.append({"kind": no_generation[1], "tool_calls": 0,
@@ -697,12 +706,18 @@ def _egress_metrics(docker, name, prefix):
 
 def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
                  metrics_complete=False, observed=0):
-    """Atomically write the usage document: ``parse_transcript`` plus metadata."""
+    """Write usage atomically and return the confirmed upstream model, if any."""
     doc = parse_transcript(transcript, client)
     doc["egress_responses"] = metrics
     # 採点には生成の完了が必要。トークン数照会と送信前の失敗は試行数だけに含める。
     generations = [item for item in metrics if "kind" not in item]
     metrics_complete = metrics_complete and bool(generations)
+    inputs = [item.get("input_tokens") for item in generations]
+    doc["input_tokens"] = None
+    if metrics_complete and all(type(count) is int and count >= 0 for count in inputs):
+        doc["input_tokens"] = sum(inputs)
+    models = {item.get("response_model") for item in generations}
+    response_model = next(iter(models)) if metrics_complete and len(models) == 1 else None
     outputs = [item.get("output_tokens") for item in generations]
     measured = [count for count in outputs if type(count) is int and count >= 0]
     doc["output_tokens"] = None
@@ -722,6 +737,7 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
     doc["source"] = "transcript+egress"
     doc["client"] = client
     _write_json(usage_file, doc)
+    return response_model
 
 
 def _write_json(path, doc):

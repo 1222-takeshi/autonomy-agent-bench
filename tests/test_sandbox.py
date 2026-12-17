@@ -63,7 +63,7 @@ def result(**changes):
 
 class PureFunctionTests(unittest.TestCase):
     def test_constants(self):
-        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (3, 18888))
+        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (4, 18888))
         self.assertEqual((sandbox.DUMMY_KEY, sandbox.AGENT_TOOLS), (DUMMY_KEY, TOOLS))
         self.assertEqual(tuple(sandbox.DENIED_TOOLS), ("WebFetch", "WebSearch"))
         self.assertTrue(issubclass(sandbox.UsageError, Exception))
@@ -578,13 +578,14 @@ class RunSandboxTests(RunSandboxCase):
 
     def test_usage_file_combines_transcript_and_egress(self):
         self.logs = ["ready 18888\n", "messages metrics started\nmessages tool observed\n"
-                     "messages metrics 1 0 70\negress attempts 1\n"]
+                     "messages metrics 1 0 70 120 claude-served\negress attempts 1\n"]
         lines = [line({"type": "system"}), assistant(TOOL, TOOL), "noise\n", result()]
         self.assertEqual(self.run_it(lines), 0)
         self.assertEqual(self.usage_doc(), {
-            "output_tokens": 70, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 1, "num_turns": 3, "result_subtype": "success",
+            "output_tokens": 70, "input_tokens": 120, "cache_read_input_tokens": None, "tool_calls": 1, "num_turns": 3, "result_subtype": "success",
             "is_error": False, "transcript_lines": 3, "schema_version": sandbox.SCHEMA_VERSION, "source": "transcript+egress",
-            "egress_responses": [{"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": 70}],
+            "egress_responses": [{"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": 70,
+                                  "input_tokens": 120, "response_model": "claude-served"}],
             "client": "claude-code"})
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 

@@ -47,7 +47,7 @@ elif mode.startswith("sandbox_"):
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
         tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
         usage = {"client": "codex", "cache_read_input_tokens": 17,
-                 "schema_version": 2 if mode == "sandbox_old_metrics" else 3,
+                 "schema_version": 3 if mode == "sandbox_old_metrics" else 4,
                  "output_tokens": 5, "tool_calls": tool_calls,
                  "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
         if tool_calls is None:
@@ -371,13 +371,20 @@ class CliOutcomes(RunnerCase):
         agent = self.tmp / "sandbox.json"
         for index, invocation in enumerate((
                 ["-m", "bench.sandbox"], ["-u", "-m", "bench.sandbox"],
-                ["-u", "-X", "dev", "bench/sandbox.py"], ["-um", "bench.sandbox"])):
+                ["-u", "-X", "dev", "bench/sandbox.py"], ["-um", "bench.sandbox"],
+                [str(Path(run.sandbox_launcher.__file__).resolve())])):
             with self.subTest(invocation=invocation):
-                agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, *invocation]}))
+                agent.write_text(json.dumps({"name": "sandbox",
+                                             "argv": [sys.executable, *invocation, "--client", "codex"]}))
                 result = {"started": True, "timed_out": False, "exit_code": 2}
-                with mock.patch.object(run, "run_agent", return_value=result), \
+                with mock.patch.object(run, "run_agent", return_value=result) as launch, \
                         mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
                     self.assertEqual(self.cli(agent=agent, run_id=f"no-evidence-{index}"), 3)
+                argv, cwd, env, *_ = launch.call_args.args
+                sandbox_script = Path(run.sandbox_launcher.__file__).resolve()
+                self.assertEqual(argv, [sys.executable, "-Esu", str(sandbox_script), "--client", "codex"])
+                self.assertEqual(cwd, sandbox_script.parent.parent)
+                self.assertEqual(Path(env["BENCH_WORKSPACE"]), self.run_dir / "workspace")
                 record = self.record()
                 self.assertEqual(record["status_reason"], "agent_start_failed")
                 self.assertFalse(record["graded"])
