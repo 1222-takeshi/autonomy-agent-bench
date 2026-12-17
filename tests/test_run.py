@@ -41,6 +41,30 @@ if mode in ("fixer", "overbudget", "junk"):
     usage(5000 if mode == "overbudget" else 10)
 if mode == "junk":
     os.makedirs("build/x"); open("build/x/obj.o", "w").write("junk")
+elif mode.startswith("sandbox_"):
+    fix()
+    print('{"type":"turn.completed","usage":{"cached_input_tokens":17}}')
+    with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
+        tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
+        usage = {"client": "codex", "cache_read_input_tokens": 17,
+                 "schema_version": 3 if mode == "sandbox_old_metrics" else 4,
+                 "output_tokens": 5, "tool_calls": tool_calls,
+                 "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
+        if tool_calls is None:
+            usage["tool_calls_observed"] = 11 if mode == "sandbox_budget" else 2
+        if mode.startswith("sandbox_output"):
+            usage["output_tokens"] = 1001 if mode == "sandbox_output_exceeded" else None
+        json.dump(usage, file)
+    client = "claude-code" if mode == "sandbox_claude_missing" else "codex"
+    if client == "claude-code":
+        with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
+            json.dump({"client": client, "source": "transcript",
+                       "output_tokens": None, "tool_calls": 2}, file)
+    with open(os.environ["BENCH_SANDBOX_FILE"], "w") as file:
+        json.dump({"client": client, "client_version": "0.174.0", "files_sha256": {},
+                   "candidate_started": mode != "sandbox_start_failed",
+                   "sandbox_id": os.environ["BENCH_SANDBOX_ID"],
+                   "sandbox_cleanup_verified": mode != "sandbox_cleanup_failed"}, file)
 elif mode == "outside":
     open("src/pkg/CMakeLists.txt", "a").write("# evil\n")
 elif mode == "symlink":
@@ -325,6 +349,239 @@ class UnitTests(RunnerCase):
 
 
 class CliOutcomes(RunnerCase):
+    def test_sandbox_sidecar_and_cache_usage_are_in_final_manifest(self):
+        self.assertEqual(self.cli("sandbox_sidecar", extra=("--verify-timeout", "30", "--kill-grace", "7")), 0)
+        record = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(record["usage"]["cache_read_input_tokens"], 17)
+        sandbox = record["agent"]["sandbox"]
+        self.assertEqual((sandbox["client"], sandbox["client_version"]), ("codex", "0.174.0"))
+        self.assertEqual(sandbox["runner_limits"], {"verify_timeout_seconds": 30, "agent_kill_grace_seconds": 7})
+        for name in ("agent.stdout", "agent.stderr", "usage.json"):
+            self.assertEqual(sandbox["files_sha256"][name], sha(self.run_dir / name))
+
+    def test_candidate_preflight_failure_is_ungraded_in_final_manifest(self):
+        self.assertEqual(self.cli("sandbox_start_failed"), 3)
+        record = self.record()
+        self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                         ("infra_error", "agent_start_failed", False))
+        self.assertFalse(record["agent_result"]["started"])
+        self.assertFalse(self.verify_called())
+
+    def test_invalid_sandbox_endpoint_is_redacted_in_stderr_and_manifest(self):
+        agent = self.tmp / "sandbox.json"
+        key = self.tmp / "fixture-key"
+        key.touch(mode=0o600)
+        valid = "https://api.openai.com"
+        for index, (option, separator, invalid) in enumerate((
+                ("--endpoint", "", "https://fixture-user:fixture-password@example.test"),
+                ("--endpoint", "=", "https://example.test?token=fixture-query"),
+                ("--end", "=", "https://example.test/path-fixture"))):
+            with self.subTest(option=option, separator=separator):
+                tail = [option + separator + invalid] if separator else [option, invalid]
+                argv = [sys.executable, "-m", "bench.sandbox", "--agent-image", "agent:img",
+                        "--egress-image", "egress:img", "--key-file", str(key), "--model", "fixture",
+                        "--max-requests", "1", "--endpoint", valid, *tail]
+                agent.write_text(json.dumps({"name": "sandbox", "argv": argv}))
+                with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+                    self.assertEqual(self.cli(agent=agent, run_id=f"bad-endpoint-{index}"), 3)
+                self.assertEqual((self.run_dir / "agent.stderr").read_text(), "invalid endpoint\n")
+                record = self.record()
+                hidden = option + "=<invalid-endpoint>" if separator else "<invalid-endpoint>"
+                for field in ("argv", "launcher_argv"):
+                    saved = record["agent"][field]
+                    self.assertIn(valid, saved)
+                    self.assertIn(hidden, saved)
+                    self.assertNotIn(invalid, " ".join(saved))
+                self.assertFalse(record["graded"])
+
+    def test_recognized_sandbox_without_evidence_is_ungraded(self):
+        agent = self.tmp / "sandbox.json"
+        for index, invocation in enumerate((
+                ["-m", "bench.sandbox"], ["-u", "-m", "bench.sandbox"],
+                ["-u", "-X", "dev", "bench/sandbox.py"], ["-um", "bench.sandbox"],
+                [str(Path(run.sandbox_launcher.__file__).resolve())])):
+            with self.subTest(invocation=invocation):
+                agent.write_text(json.dumps({"name": "sandbox",
+                                             "argv": [sys.executable, *invocation, "--client", "codex",
+                                                      "--key-file=fixture-credential-path"]}))
+                result = {"started": True, "timed_out": False, "exit_code": 2}
+                with mock.patch.object(run, "run_agent", return_value=result) as launch, \
+                        mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+                    self.assertEqual(self.cli(agent=agent, run_id=f"no-evidence-{index}"), 3)
+                argv, cwd, env, *_ = launch.call_args.args
+                sandbox_script = self.run_dir / "sandbox/bench/sandbox.py"
+                self.assertEqual(argv, [sys.executable, "-Esu", str(sandbox_script), "--client", "codex",
+                                        "--key-file=fixture-credential-path"])
+                original = Path(run.sandbox_launcher.__file__).resolve().parent
+                self.assertEqual(cwd, original.parent)
+                for filename in ("sandbox.py", "codex.py", "egress.py"):
+                    self.assertEqual((sandbox_script.parent / filename).read_bytes(),
+                                     (original / filename).read_bytes())
+                self.assertEqual(Path(env["BENCH_WORKSPACE"]), self.run_dir / "workspace")
+                record = self.record()
+                self.assertEqual(record["status_reason"], "agent_start_failed")
+                self.assertEqual(record["agent"]["launcher_argv"],
+                                 [*argv[:-1], "--key-file=<credential>"])
+                self.assertNotIn("fixture-credential-path", json.dumps(record))
+                self.assertFalse(record["graded"])
+                self.assertFalse(self.verify_called())
+
+    def test_saved_launcher_and_adapter_execute_after_checkout_changes(self):
+        repo = self.tmp / "checkout"
+        source = Path(run.sandbox_launcher.__file__).resolve()
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+            dest = repo / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source.parent.parent / filename, dest)
+        work = self.tmp / "attempt" / "workspace"
+        work.mkdir(parents=True)
+        with mock.patch.object(run.sandbox_launcher, "__file__", str(repo / "bench/sandbox.py")):
+            argv, cwd, is_sandbox = run._agent_command(
+                ["python3", "-m", "bench.sandbox", "--help"], work)
+        self.assertTrue(is_sandbox)
+        for filename in ("sandbox.py", "codex.py", "egress.py"):
+            (repo / "bench" / filename).write_text('raise RuntimeError("changed checkout")\n')
+        result = run.subprocess.run(argv, cwd=cwd, env={"PYTHONPATH": str(repo / "bench")},
+                                    capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Isolate a model run", result.stdout)
+
+    def test_rerun_uses_the_launcher_saved_by_the_original_attempt(self):
+        repo = Path(run.sandbox_launcher.__file__).resolve().parents[1]
+        original_checkout = self.tmp / "original-checkout"
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+            dest = original_checkout / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repo / filename, dest)
+        original_launcher = original_checkout / "bench/sandbox.py"
+        original_adapter = original_launcher.with_name("codex.py")
+        with original_adapter.open("a", encoding="utf-8") as handle:
+            handle.write('\nprint("adapter from original attempt")\n')
+
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox",
+                                     "argv": [sys.executable, "-m", "bench.sandbox", "--help"]}))
+        with mock.patch.object(run.sandbox_launcher, "__file__", str(original_launcher)), \
+                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+            self.assertEqual(self.cli(agent=agent, run_id="original"), 3)
+        saved_argv = self.record()["agent"]["launcher_argv"]
+        self.assertIn("adapter from original attempt", (self.run_dir / "agent.stdout").read_text())
+        original_snapshot = self.run_dir / "sandbox"
+
+        agent.write_text(json.dumps({"name": "sandbox", "argv": saved_argv}))
+        with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+            self.assertEqual(self.cli(agent=agent, run_id="retry",
+                                      extra=("--rerun-of", "original", "--reason", "retry")), 3)
+        self.assertIn("adapter from original attempt", (self.run_dir / "agent.stdout").read_text())
+        self.assertEqual(self.record()["rerun_of"], "original")
+        self.assertEqual(Path(self.record()["agent"]["launcher_argv"][2]),
+                         self.run_dir / "sandbox/bench/sandbox.py")
+        for source in original_snapshot.rglob("*"):
+            if source.is_file() and source.suffix != ".pyc":
+                copied = self.run_dir / "sandbox" / source.relative_to(original_snapshot)
+                self.assertEqual(copied.read_bytes(), source.read_bytes())
+
+    def test_missing_explicit_launcher_stops_instead_of_using_current_checkout(self):
+        agent = self.tmp / "sandbox.json"
+        missing = self.tmp / "missing" / "sandbox/bench/sandbox.py"
+        agent.write_text(json.dumps({"name": "sandbox",
+                                     "argv": [sys.executable, str(missing), "--help"]}))
+        with mock.patch.object(run, "run_agent") as launch:
+            self.assertEqual(self.cli(agent=agent), 2)
+        launch.assert_not_called()
+        self.assertEqual(self.err, "cannot save sandbox launcher sources\n")
+        self.assertFalse((self.run_dir / "sandbox/bench/sandbox.py").exists())
+
+    def test_sandbox_requires_evidence_from_this_attempt(self):
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-um", "bench.sandbox"]}))
+
+        def stale_evidence(argv, cwd, env, *args):
+            Path(env["BENCH_SANDBOX_FILE"]).write_text(json.dumps({
+                "sandbox_id": "other-attempt", "candidate_started": True,
+                "sandbox_cleanup_verified": True, "client": "codex",
+            }))
+            Path(env["BENCH_USAGE_FILE"]).write_text(json.dumps({
+                "schema_version": run.sandbox_launcher.SCHEMA_VERSION, "source": "transcript+egress",
+                "tool_calls": 1, "output_tokens": 1,
+            }))
+            return {"started": True, "timed_out": False, "exit_code": 0}
+
+        with mock.patch.object(run, "run_agent", side_effect=stale_evidence), \
+                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True) as cleanup:
+            self.assertEqual(self.cli(agent=agent), 3)
+        cleanup.assert_called_once()
+        self.assertEqual(self.record()["status_reason"], "agent_start_failed")
+        self.assertFalse(self.verify_called())
+
+    def test_timed_out_sandbox_is_cleaned_by_runner_even_if_launcher_is_killed(self):
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"]}))
+        result = {"started": True, "timed_out": True, "exit_code": -9}
+        with mock.patch.object(run, "run_agent", return_value=result) as launch, \
+                mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as docker, \
+                mock.patch.object(run, "uuid") as uuid:
+            uuid.uuid4.return_value.hex = "0" * 32
+            self.assertEqual(self.cli(agent=agent, run_id="cancelled"), 3)
+        env = launch.call_args.args[2]
+        owner = env["BENCH_SANDBOX_ID"]
+        self.assertEqual(owner, "0" * 32)
+        commands = [entry.args[0] for entry in docker.call_args_list]
+        self.assertEqual(commands[:3], [
+            ["docker", "rm", "-f", f"aab-egress-{owner}"],
+            ["docker", "rm", "-f", f"aab-agent-{owner}"],
+            ["docker", "network", "rm", f"aab-net-{owner}"],
+        ])
+        self.assertTrue(all(entry.kwargs["env"] == env for entry in docker.call_args_list))
+        self.assertFalse(self.verify_called())
+
+    def test_cleanup_failure_blocks_grading_even_with_complete_usage(self):
+        with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True) as cleanup:
+            self.assertEqual(self.cli("sandbox_cleanup_failed"), 3)
+        cleanup.assert_called_once()
+        record = self.record()
+        self.assertTrue(record["agent_result"]["sandbox_cleanup_failed"])
+        self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                         ("infra_error", "sandbox_cleanup_failed", False))
+        self.assertFalse((self.run_dir / "grading").exists())
+        self.assertFalse(self.verify_called())
+
+    def test_incomplete_budget_metrics_are_ungraded_but_preserve_violations(self):
+        for mode, code, status, reason, exceeded in (
+            ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
+            ("sandbox_incomplete", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_output_exceeded", 1, "task_fail", "budget_exceeded:output_tokens", ["output_tokens"]),
+            ("sandbox_output_missing", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_claude_missing", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_legacy", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_old_metrics", 3, "infra_error", "budget_metrics_missing", []),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.cli(mode, run_id=mode), code)
+                record = self.record()
+                self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                                 (status, reason, False))
+                self.assertEqual(record["budget_exceeded"], exceeded)
+                self.assertFalse(self.verify_called())
+
+    def test_final_manifest_redacts_key_file_argument_without_changing_launch(self):
+        for args in (["--key-file", "fixture-credential-path"],
+                     ["--key-file=fixture-credential-path"], ["--key=fixture-credential-path"]):
+            with self.subTest(args=args):
+                path = self.agent_file("fixer")
+                original = json.loads(path.read_text())
+                original["argv"].extend(args)
+                path.write_text(json.dumps(original))
+                with mock.patch.object(run, "run_agent", wraps=run.run_agent) as launch:
+                    self.assertEqual(self.cli(agent=path, run_id="r" + args[0].split("=")[0] +
+                                              str(len(args))), 0)
+                self.assertEqual(launch.call_args.args[0], original["argv"])
+                manifest = (self.run_dir / "run.json").read_text()
+                self.assertNotIn("fixture-credential-path", manifest)
+                self.assertIn("<credential>", manifest)
+
     def test_fixer_passes_with_complete_manifest(self):
         with mock.patch.dict(os.environ, {"RUNNER_TEST_SECRET": "leak-me"}):
             code = self.cli("fixer", env={"SECRET_NAME": SECRET_VALUE})
@@ -333,6 +590,8 @@ class CliOutcomes(RunnerCase):
         text = (self.run_dir / "run.json").read_text()
         record = json.loads(text)
         self.assertEqual(set(record), set(RUN_KEYS))
+        checksum = (self.run_dir / "run.json.sha256").read_text()
+        self.assertEqual(checksum, sha(self.run_dir / "run.json") + "  run.json\n")
         self.assertEqual((record["schema_version"], record["run_id"], record["case_id"]), (1, "r1", "ALG-001"))
         self.assertEqual((record["status"], record["status_reason"], record["graded"]), ("pass", "graded", True))
         self.assertIsNone(record["rerun_of"])

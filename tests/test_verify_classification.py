@@ -18,7 +18,7 @@ SKIP = "<skip/>"
 SYSTEM_OUT = "<system-out>synthetic output</system-out>"
 
 
-def testcase_xml(name, *children):
+def xml_testcase(name, *children):
     return f'<testcase classname="S" name="{name}">{"".join(children)}</testcase>'
 
 
@@ -37,7 +37,7 @@ class CollectCase(unittest.TestCase):
         return verify.collect_tests(self.tmp)
 
     def classify(self, *children):
-        records = self.collect(testcase_xml("t", *children))
+        records = self.collect(xml_testcase("t", *children))
         self.assertEqual(len(records), 1)
         return records[0]["status"]
 
@@ -110,13 +110,13 @@ class AggregationTests(CollectCase):
     """A hidden failure must not let the whole run pass (collect_tests -> evaluate)."""
 
     def test_skip_first_failure_beside_a_pass_is_not_an_overall_pass(self):
-        tests = self.collect(testcase_xml("ok"), testcase_xml("hidden", SKIP, FAILURE))
+        tests = self.collect(xml_testcase("ok"), xml_testcase("hidden", SKIP, FAILURE))
         self.assertEqual([test["status"] for test in tests], ["pass", "fail"])
         self.assertEqual(verify.evaluate(0, tests, ""),
                          dict(status="task_fail", phase="test", note="1 test(s) failed"))
 
     def test_skip_first_error_beside_a_pass_is_not_an_overall_pass(self):
-        tests = self.collect(testcase_xml("ok"), testcase_xml("hidden", SKIP, ERROR))
+        tests = self.collect(xml_testcase("ok"), xml_testcase("hidden", SKIP, ERROR))
         self.assertEqual([test["status"] for test in tests], ["pass", "fail"])
         self.assertEqual(verify.evaluate(0, tests, ""),
                          dict(status="task_fail", phase="test", note="1 test(s) failed"))
@@ -124,12 +124,12 @@ class AggregationTests(CollectCase):
     def test_marker_order_does_not_change_records_or_decision(self):
         outcomes = []
         for children in ((FAILURE, SKIP), (SKIP, FAILURE)):
-            tests = self.collect(testcase_xml("ok"), testcase_xml("mixed", *children))
+            tests = self.collect(xml_testcase("ok"), xml_testcase("mixed", *children))
             outcomes.append((tests, verify.evaluate(0, tests, "")))
         self.assertEqual(outcomes[0], outcomes[1])
 
     def test_a_skip_alone_beside_a_pass_does_not_fail_the_run(self):
-        tests = self.collect(testcase_xml("ok"), testcase_xml("later", SKIP))
+        tests = self.collect(xml_testcase("ok"), xml_testcase("later", SKIP))
         self.assertEqual([test["status"] for test in tests], ["pass", "skip"])
         self.assertEqual(verify.evaluate(0, tests, ""),
                          dict(status="pass", phase="test", note="build ok and all tests passed"))
@@ -152,7 +152,7 @@ class SkippedTagCharacterizationTests(CollectCase):
                 self.assertEqual(self.classify(marker), "pass")
 
     def test_characterization_skipped_tag_counts_as_a_passed_test(self):
-        tests = self.collect(testcase_xml("only", "<skipped/>"))
+        tests = self.collect(xml_testcase("only", "<skipped/>"))
         self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
         self.assertEqual(verify.evaluate(0, tests, ""),
                          dict(status="pass", phase="test", note="build ok and all tests passed"))
@@ -176,7 +176,7 @@ class DuplicateTestcaseTests(CollectCase):
     """collect_tests keeps the first record per (suite, name); that record must be order independent."""
 
     def test_first_duplicate_with_skip_then_failure_is_recorded_as_fail(self):
-        tests = self.collect(testcase_xml("dup", SKIP, FAILURE), testcase_xml("dup"))
+        tests = self.collect(xml_testcase("dup", SKIP, FAILURE), xml_testcase("dup"))
         self.assertEqual(tests, [dict(suite="S", name="dup", status="fail")])
         self.assertEqual(verify.evaluate(0, tests, ""),
                          dict(status="task_fail", phase="test", note="1 test(s) failed"))
