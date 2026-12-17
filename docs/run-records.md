@@ -1,14 +1,12 @@
 # Benchmark run records / 実行記録
 
-構成ごとに実行時の判定を記録しています。正式な比較の公開には、採点境界と再現性の検証が必要です。ホスト実行と初期試行は参考値、セットアップとファイル操作専用アダプターの結果は動作確認用です。
+[English README](../README.md) · [日本語版 README](README.ja.md)
 
-These summaries record observed outcomes by configuration. The runner must validate the scoring boundary and reproducibility before a model comparison is published.
+このページは、生の実行記録から抜粋した個々の実行のアーカイブです。実行条件や隔離境界が混在し、ホスト実行では採点入力にアクセスできたため、モデルの比較やランキングには使えません。実行 runner が採点境界と再現性を検証するまで、モデル比較は公表しません。
 
-Run totals count saved terminal records, including infrastructure failures. The tests column is passed / total for all tests in the grader record. Grader-only counts use the required suites when their recorded size matches the expected grader-test count. Cache-read tokens come from the matching client result event when available. The SHA-256 identifies the original run manifest. The [runner documentation](runner.md#実行記録) describes the original records.
+記録の日付は、元の実行マニフェストの開始時刻（`start_utc`）に合わせて UTC で表記しています。JST は UTC より9時間進んでいるため、UTC で15時以降に始まった実行は JST では翌日になります。
 
-テストの分数は合格件数／総件数です。採点専用テストは、必須スイートの件数が事前定義と一致した場合に掲載しています。キャッシュ読取はクライアントの最終結果を参照し、SHA-256 は元の実行マニフェストを指します。
-
-October includes exploratory runs and host-client runs. The December Codex CLI ran on the host with a different tool setup and could access grading inputs. Its observed pass outcomes are reference only. The file-only adapter runs ended without changes. The discarded attempts are setup diagnostics. Their recorded failures are excluded from the October run totals for the working configuration. The Docker runs use separate configurations, and the December Docker runs have one attempt per case. Treat these records as run history.
+テストの分数は合格件数／総件数です。採点専用テストは、必須スイートの件数が事前定義と一致した場合に掲載しています。キャッシュ読取はクライアントの最終結果を参照し、SHA-256 は元の実行マニフェストを指します。記録形式は [runner の実行記録](runner.md#実行記録)を参照してください。
 
 ## haiku-oct
 
@@ -320,8 +318,6 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 ## qwen38-discarded
 
 **Qwen3.8 Flash Next (FP4)** · 2026-10 · Discarded setup attempts.
-
-Setup incidents were excluded from the October run totals.
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
