@@ -7,17 +7,9 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 ## モデル比較と運用方針 (26/12/17 更新)
 
-比較表には、全4ケースの採点と必須メトリクスが揃った再現可能な構成のうち、評価条件とケースごとの試行数が一致するものだけを掲載する。全件は[実行記録アーカイブ](run-records.md)を参照。
+全4ケースの採点と必須メトリクスが揃い、元記録から再現でき、評価条件とケースごとの試行数が一致する構成が2つ以上ある場合に比較表を掲載します。現在は該当する組がありません。[実行記録アーカイブ](run-records.md)を参照してください。
 
-| Model | Run setup | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Source |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Claude Haiku 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
-| Claude Sonnet 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
-
-[haiku-oct]: run-records.md#haiku-oct
-[sonnet-oct]: run-records.md#sonnet-oct
-
-分数は合格数／採点済み試行数。新しいベンチマークケースを追加したら、同じ条件で他の現役モデルでも実行する。古いモデルは順次アーカイブし、結果を残す。
+新しいベンチマークケースを追加したら、同じ条件で他の現役モデルでも実行する。古いモデルは順次アーカイブし、結果を残す。
 
 ## ケース
 

@@ -6,17 +6,9 @@ A benchmark for LLM agents that investigate, fix, and extend autonomous driving 
 
 ## Model Comparison & Operating Policy (Updated 26/12/17)
 
-Each table includes only reproducible configurations with complete grading and required metrics for all four cases, identical evaluation settings, and the same number of attempts per case. See the [run records archive](docs/run-records.md) for the full history.
+A comparison table requires at least two reproducible configurations with complete grading and required metrics for all four cases and matching evaluation settings and attempt counts per case. No set currently qualifies. See the [run records archive](docs/run-records.md).
 
-| Model | Run setup | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Source |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Claude Haiku 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
-| Claude Sonnet 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
-
-[haiku-oct]: docs/run-records.md#haiku-oct
-[sonnet-oct]: docs/run-records.md#sonnet-oct
-
-Fractions show passes out of graded attempts. When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
+When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
 
 ## Cases
 
