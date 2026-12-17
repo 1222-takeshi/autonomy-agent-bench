@@ -157,10 +157,22 @@ def summarize(runs):
     Infinity), as is an integer too large for a float; the run itself is still
     counted.
     """
-    grouped = {}
+    reported = []
+    versions = {}
     for run in runs:
-        client = _client_identity(run["record"])
-        grouped.setdefault((run["case_id"], run["agent"], *client), []).append(run)
+        client, version = _client_identity(run["record"])
+        key = (run["case_id"], run["agent"], client)
+        reported.append((key, version, run))
+        if version:
+            versions.setdefault(key, set()).add(version)
+
+    grouped = {}
+    for key, version, run in reported:
+        known = versions.get(key, ())
+        # 事前確認で版を取得できなかった試行は、同じ構成に版が一つだけあればそこへ計上する。
+        if key[-1] and not version and run["status"] == "infra_error" and len(known) == 1:
+            version, = known
+        grouped.setdefault((*key, version), []).append(run)
 
     rows = []
     for case_id, agent, client, version in sorted(grouped):

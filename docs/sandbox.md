@@ -48,11 +48,11 @@ agent 定義の `argv` を launcher にする。
 
 各ケースの catalog 固定採点 image を `BASE_IMAGE` に指定して [Codex 用 Dockerfile](../cases/env/agent-codex/Dockerfile) をビルドする。公式 Linux x86-64 CLI 0.174.0 の tarball は SHA-256 で検証する。実行前にローカルの image ID を解決し、ネットワークなしで `--version` を確認する。再現用に実行 image の tar も非公開で保管する。クライアント間の比較では Codex 用 Dockerfile の `BASE_IMAGE` に同じケースの Claude Code 用 image を指定して両 CLI 入りの image を作り、両構成でその同一 image ID を使う。採点用の CPU・メモリ・入力・image は catalog に合わせる。
 
-Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` だけを中継する。ヘッダーを組み直し、`store: false` を指定する。認証先からのリダイレクトやエラー本文は中継しない。
+Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` を中継する。モデルと `reasoning.effort` を設定値に照合する。推論強度を省略した場合は `medium` を CLI・中継・記録に明示する。ヘッダーを組み直し、`store: false` を指定する。認証先からのリダイレクトやエラー本文は中継しない。
 
 `--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。比較する構成は上限と計数単位を揃える。ツール回数の単位は両クライアントでモデルが発行した呼び出し1回とし、`sandbox.json` の `limits.tool_call_unit` に記録する。呼び出し内の Bash や Code Mode の各操作は個別に数えない。
 
-Claude Code の egress は設定済み endpoint の `POST /v1/messages` と `POST /v1/messages/count_tokens` を中継する。Messages の JSON と SSE の両方を計測し、SSE の出力トークン数には累計値を使う。トークン数の問い合わせも上流試行に含める。[Claude Messages のストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming)
+Claude Code の egress は設定済み endpoint の `POST /v1/messages` と `POST /v1/messages/count_tokens` を中継する。両方でモデルを `--model` に照合し、ツール定義を CLI と共通のローカルツールに限定する。サーバー側ツール、リモート MCP、外部ファイルや URL を参照するコンテンツは拒否する。Messages の JSON と SSE の両方を計測し、SSE の出力トークン数には累計値を使う。トークン数の問い合わせも上流試行に含める。[Claude Messages のストリーミング仕様](https://platform.claude.com/docs/en/build-with-claude/streaming)
 
 ### endpoint と認証の組み合わせ
 

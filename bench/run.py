@@ -481,6 +481,30 @@ def _record_sandbox(ctx, sandbox, args):
                 files[filename] = workspace.sha256_file(path)
 
 
+def _sandbox_invocation(argv):
+    """Find the Python entry point after interpreter options."""
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == "--":
+            arg = next(args, "")
+            break
+        if arg == "-" or not arg.startswith("-"):
+            break
+        mode = re.fullmatch(r"-[bBdEiIOPqRsSuvx]*([cmWX])(.*)", arg)
+        if mode:
+            option, attached = mode.groups()
+            if option == "c":
+                return False
+            value = attached or next(args, "")
+            if option == "m":
+                return value == "bench.sandbox"
+        elif arg == "--check-hash-based-pycs":
+            next(args, None)
+    else:
+        return False
+    return Path(arg).parts[-2:] == ("bench", "sandbox.py")
+
+
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     """Run the agent, then capture usage, changes, and editable-path edits.
 
@@ -506,9 +530,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_OUTPUT_TOKENS": str(limits["output_tokens"]),
         "BENCH_TOOL_CALLS": str(limits["tool_calls"]),
     }
-    invocation = agent["argv"][1:]
-    is_sandbox = (invocation[:2] == ["-m", "bench.sandbox"]
-                  or bool(invocation and Path(invocation[0]).parts[-2:] == ("bench", "sandbox.py")))
+    is_sandbox = _sandbox_invocation(agent["argv"])
     sandbox_id = uuid.uuid4().hex
     bench_vars["BENCH_SANDBOX_ID"] = sandbox_id
     env = agent_env(agent, bench_vars, os.environ)
@@ -519,7 +541,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
 
     sandbox, _ = read_usage(run_dir / "sandbox.json")
     measured_sandbox = (sandbox or {}).get("sandbox_id") == sandbox_id
-    cleanup_verified = (sandbox or {}).get("sandbox_cleanup_verified")
+    cleanup_verified = sandbox.get("sandbox_cleanup_verified") if measured_sandbox else None
     if (is_sandbox or measured_sandbox) and cleanup_verified is not True:
         docker = partial(subprocess.run, cwd=workspace_dir, env=env)
         verified = sandbox_launcher.cleanup(docker, sandbox_launcher.names(sandbox_id))
@@ -527,7 +549,8 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
             agent_result["sandbox_cleanup_failed"] = True
 
     _record_sandbox(ctx, sandbox, args)
-    if (sandbox or {}).get("candidate_started", not is_sandbox) is not True:
+    if ((is_sandbox and not measured_sandbox)
+            or (sandbox or {}).get("candidate_started", not measured_sandbox) is not True):
         agent_result["started"] = False
     usage, usage_note = read_usage(run_dir / "usage.json")
     budget_usage = usage

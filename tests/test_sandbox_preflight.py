@@ -230,7 +230,8 @@ class NormalArgumentTests(PreflightCase):
         self.assertEqual(self.events[1][1][:4], ["docker", "network", "inspect", "aab-net-r1"])
         self.assertEqual(self.events[:1] + self.events[2:], [
             ("docker", sandbox.network_create_argv(names)),
-            ("docker", sandbox.egress_argv(names, "egress:img", egress_src, str(self.key), UPSTREAM)),
+            ("docker", sandbox.egress_argv(names, "egress:img", egress_src, str(self.key),
+                                           UPSTREAM, model="m-1")),
             ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]),
             ("docker", ["docker", "logs", "aab-egress-r1"]),
             ("popen", sandbox.agent_argv(names, "agent:img", str(self.tmp / "ws"), str(self.prompt),
@@ -250,13 +251,13 @@ class NormalArgumentTests(PreflightCase):
         egress_src = str(Path(sandbox.__file__).with_name("egress.py").resolve())
         names = sandbox.names("r1")
         egress = sandbox.egress_argv(names, "egress:other", egress_src, str(self.key),
-                                     ("https", "api.example.test", 443), "bearer")
+                                     ("https", "api.example.test", 443), "bearer", model="m-2")
         agent = sandbox.agent_argv(names, "agent:case-9", str(self.tmp / "ws"), str(self.prompt),
                                    "m-2", 7, "2g", "1", "oauth")
         self.assertEqual([argv for kind, argv in self.events if kind == "popen"], [agent])
         self.assertEqual([argv for kind, argv in self.events if kind == "docker" and argv[:2] == ["docker", "run"]],
                          [egress])
-        self.assertEqual(egress[-3:], ["--auth-style", "bearer", "--measure-messages"])
+        self.assertEqual(egress[-4:], ["--auth-style", "bearer", "--anthropic-model", "m-2"])
         self.assertIn("18888=api.example.test:443", egress)
         self.assertIn("egress:other", egress)
         self.assertIn("agent:case-9", agent)

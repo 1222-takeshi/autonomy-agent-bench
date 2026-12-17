@@ -3,6 +3,7 @@ import json
 
 VERSION = "0.174.0"
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+DEFAULT_REASONING_EFFORT = "medium"
 
 
 def command(model, local_base_url, reasoning_effort):

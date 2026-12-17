@@ -36,6 +36,12 @@ RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
 MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 MESSAGES_PATH = b"/v1/messages"
 COUNT_TOKENS_PATH = MESSAGES_PATH + b"/count_tokens"
+CLAUDE_TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite")
+MESSAGES_FIELDS = frozenset({
+    "model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
+    "thinking", "output_config", "context_management", "metadata", "stop_sequences",
+    "temperature", "top_k", "top_p", "service_tier", "cache_control", "speed",
+})
 RESPONSES_FIELDS = frozenset({
     "model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls",
     "reasoning", "store", "stream", "include", "prompt_cache_key", "text", "client_metadata",
@@ -413,7 +419,7 @@ def _text_content(value):
             for part in value))
 
 
-def _responses_body(client, model, max_head_bytes):
+def _responses_body(client, model, max_head_bytes, reasoning_effort):
     """Return the validated payload and the pinned CLI's Responses Lite selection."""
     head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
     if len(head) > max_head_bytes:
@@ -442,6 +448,9 @@ def _responses_body(client, model, max_head_bytes):
             or request.get("model") != model or request.get("stream") is not True
             or not isinstance(request.get("input"), list) or not _local_tools(request.get("tools", []))):
         raise ValueError("invalid Responses payload")
+    reasoning = request.get("reasoning")
+    if not isinstance(reasoning, dict) or reasoning.get("effort") != reasoning_effort:
+        raise ValueError("invalid Responses reasoning effort")
     # テキストのベンチマークに、外部から取得するファイルや画像を渡さない。
     for item in request["input"]:
         if not isinstance(item, dict) or item.get("type") not in LOCAL_INPUT_TYPES:
@@ -647,7 +656,47 @@ class _MessagesMetrics(_StreamMetrics):
             self._record(self.cached, self.output, partial=True)
 
 
-def _messages_request(client, upstream, key, auth_style, default_port, max_head_bytes):
+def _messages_content(content, block_types):
+    return isinstance(content, str) or (
+        isinstance(content, list) and all(
+            isinstance(block, dict) and block.get("type") in block_types
+            and (block["type"] != "tool_result"
+                 or _messages_content(block.get("content", ""), ("text",)))
+            for block in content))
+
+
+def _validate_messages(request, model):
+    if (not isinstance(request, dict) or request.keys() - MESSAGES_FIELDS
+            or request.get("model") != model):
+        raise ValueError("invalid Messages payload")
+    tools = request.get("tools", [])
+    if not isinstance(tools, list) or not all(
+            isinstance(tool, dict) and tool.get("type", "custom") == "custom"
+            and tool.get("name") in CLAUDE_TOOLS and isinstance(tool.get("input_schema"), dict)
+            for tool in tools):
+        raise ValueError("invalid Messages tools")
+    messages = request.get("messages")
+    block_types = ("text", "thinking", "redacted_thinking", "tool_use", "tool_result",
+                   "compaction")
+    if (not _messages_content(request.get("system", ""), ("text",))
+            or not isinstance(messages, list) or not all(
+                isinstance(message, dict) and _messages_content(message.get("content"), block_types)
+                for message in messages)):
+        raise ValueError("invalid Messages content")
+
+
+def _unique_request_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate Messages field")
+    return result
+
+
+def _reject_json_constant(_value):
+    raise ValueError("invalid Messages JSON constant")
+
+
+def _messages_request(client, upstream, key, auth_style, default_port, max_head_bytes, model):
     head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
     if len(head) > max_head_bytes:
         raise ValueError("Messages headers too large")
@@ -661,7 +710,7 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
         raise ValueError("invalid Messages route")
     headers = http.client.parse_headers(io.BytesIO(raw_headers))
     lengths = headers.get_all("Content-Length", ())
-    if (len(lengths) != 1 or "Transfer-Encoding" in headers
+    if (len(lengths) != 1 or "Transfer-Encoding" in headers or "Content-Encoding" in headers
             or not re.fullmatch(r"[0-9]{1,8}", lengths[0])):
         raise ValueError("invalid Messages framing")
     size = int(lengths[0])
@@ -672,19 +721,22 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
             body += reader.read(size - len(body))
     if len(body) != size:
         raise ValueError("incomplete Messages body")
-    # レスポンスを計測できるように、圧縮なしを上流へ明示する。
+    request = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_request_object,
+                         parse_constant=_reject_json_constant)
+    _validate_messages(request, model)
+    # CLI が生成した本文を保ち、レスポンスは圧縮なしで取得する。
     headers = [field for field in raw_headers.rstrip(b"\r\n").split(b"\r\n")
                if not field.lower().startswith(b"accept-encoding:")]
     return b"\r\n".join([line, *headers, b"Accept-Encoding: identity", b"", body]), path
 
 
 def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
-                      auth_style, default_port, budget):
+                      auth_style, default_port, budget, *, model):
     def handle(client):
         try:
             request, path = _messages_request(
-                client, upstream, key, auth_style, default_port, max_head_bytes)
-        except (ValueError, OSError, http.client.HTTPException):
+                client, upstream, key, auth_style, default_port, max_head_bytes, model)
+        except (ValueError, OSError, http.client.HTTPException, RecursionError):
             _respond(client, BAD_REQUEST)
             return
         if not budget.admit():
@@ -730,13 +782,14 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
     return handle
 
 
-def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes, *, budget=None):
+def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes, *,
+                       reasoning_effort, budget=None):
     if budget is None:
         budget = _AttemptBudget(request_limit)
 
     def handle(client):
         try:
-            body, lite = _responses_body(client, model, max_head_bytes)
+            body, lite = _responses_body(client, model, max_head_bytes, reasoning_effort)
         except (ValueError, OSError, http.client.HTTPException, RecursionError):
             _log_reject(client, "responses", "bad_request")
             _respond(client, BAD_REQUEST)
@@ -903,7 +956,8 @@ def main(argv=None):
     parser.add_argument("--auth-style", choices=AUTH_STYLES, default="both")
     parser.add_argument("--ca-file", default=None)
     parser.add_argument("--openai-model")
-    parser.add_argument("--measure-messages", action="store_true")
+    parser.add_argument("--reasoning-effort")
+    parser.add_argument("--anthropic-model")
     parser.add_argument("--request-limit", type=int)
     parser.add_argument("--key-file", default=None)
     parser.add_argument("--idle-timeout", type=int, default=DEFAULT_IDLE_TIMEOUT)
@@ -939,30 +993,38 @@ def main(argv=None):
             raise UsageError("--key-file is required when an --http or --https route exists")
         if args.request_limit is not None and (args.request_limit < 1 or tcp_routes):
             raise UsageError("request limit must be positive and only applies to HTTP routes")
+        if any(model is not None and not model.strip()
+               for model in (args.openai_model, args.anthropic_model)):
+            raise UsageError("model must not be empty")
         if args.openai_model:
             if (http_routes or tcp_routes or len(https_routes) != 1
                     or https_routes[0][1:] != ("api.openai.com", 443)
-                    or args.auth_style != "bearer" or args.request_limit is None or args.measure_messages):
-                raise UsageError("OpenAI requires one fixed HTTPS Responses route with bearer auth")
-        if args.measure_messages and (tcp_routes or len(http_routes) + len(https_routes) != 1):
+                    or args.auth_style != "bearer" or args.request_limit is None
+                    or args.anthropic_model or not args.reasoning_effort):
+                raise UsageError("OpenAI requires fixed reasoning effort and one HTTPS Responses route with bearer auth")
+        elif args.reasoning_effort is not None:
+            raise UsageError("reasoning effort requires an OpenAI model")
+        if args.anthropic_model and (tcp_routes or len(http_routes) + len(https_routes) != 1):
             raise UsageError("Messages requires one fixed HTTP or HTTPS route")
         key = read_key(args.key_file, private=bool(args.openai_model)) if args.key_file else None
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
-    budget = _AttemptBudget(args.request_limit) if args.openai_model or args.measure_messages else None
+    budget = _AttemptBudget(args.request_limit) if args.openai_model or args.anthropic_model else None
     try:
         if args.openai_model:
             handler = _responses_handler(args.openai_model, args.key_file, args.request_limit,
-                                         args.idle_timeout, args.max_head_bytes, budget=budget)
+                                         args.idle_timeout, args.max_head_bytes,
+                                         reasoning_effort=args.reasoning_effort, budget=budget)
             servers = [_serve(args.bind, https_routes[0], True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, "bearer",
                               443, "responses", request_handler=handler)]
-        elif args.measure_messages:
+        elif args.anthropic_model:
             route, = http_routes + https_routes
             connect = tls_connector(args.ca_file) if https_routes else socket.create_connection
             handler = _messages_handler(route[1:], key, args.idle_timeout, args.max_head_bytes,
-                                        connect, args.auth_style, 443 if https_routes else None, budget)
+                                        connect, args.auth_style, 443 if https_routes else None, budget,
+                                        model=args.anthropic_model)
             servers = [_serve(args.bind, route, True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, args.auth_style,
                               None, "messages", request_handler=handler)]

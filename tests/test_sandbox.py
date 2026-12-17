@@ -37,7 +37,7 @@ UPSTREAM = ("http", "192.0.2.10", 18888)
 HTTPS_UPSTREAM = ("https", "api.anthropic.com", 443)
 TOOLS = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
 SCRIPT = ('exec claude -p "$(cat /run/task/PROMPT.md)" --model "$0" --output-format stream-json --verbose '
-          '--max-turns "$1" --permission-mode acceptEdits --allowedTools "$2" --disallowedTools "$3" "$4" '
+          '--max-turns "$1" --permission-mode acceptEdits --tools "$2" --allowedTools "$2" --disallowedTools "$3" "$4" '
           '--strict-mcp-config --no-session-persistence')
 TOOL = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
 TEARDOWN = [["docker", "rm", "-f", "aab-egress-r1"], ["docker", "rm", "-f", "aab-agent-r1"],
@@ -125,7 +125,8 @@ class PureFunctionTests(unittest.TestCase):
                 sandbox.parse_endpoint(bad)
 
     def test_egress_argv_exact(self):
-        argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token", UPSTREAM)
+        argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token",
+                                   UPSTREAM, model="m-1")
         self.assertEqual(argv, [
             "docker", "run", "-d", "--name", "aab-egress-r1", "--network", "aab-net-r1",
             "--network-alias", "egress", "--user", "1000:1000", "--cap-drop", "ALL",
@@ -133,14 +134,15 @@ class PureFunctionTests(unittest.TestCase):
             "--mount", "type=bind,source=/opt/bench/egress.py,target=/opt/egress.py,readonly",
             "--mount", "type=bind,source=/run/keys/token,target=/run/egress/key,readonly",
             "egress:img", "python3", "/opt/egress.py", "--bind", "0.0.0.0",
-            "--http", "18888=192.0.2.10:18888", "--key-file", "/run/egress/key", "--auth-style", "both", "--measure-messages"])
+            "--http", "18888=192.0.2.10:18888", "--key-file", "/run/egress/key", "--auth-style", "both",
+            "--anthropic-model", "m-1"])
 
     def test_egress_argv_https_with_x_api_key_style(self):
         argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token",
-                                   HTTPS_UPSTREAM, "x-api-key")
+                                   HTTPS_UPSTREAM, "x-api-key", model="m-1")
         self.assertEqual(argv[argv.index("python3"):], [
             "python3", "/opt/egress.py", "--bind", "0.0.0.0", "--https", "18888=api.anthropic.com:443",
-            "--key-file", "/run/egress/key", "--auth-style", "x-api-key", "--measure-messages"])
+            "--key-file", "/run/egress/key", "--auth-style", "x-api-key", "--anthropic-model", "m-1"])
         self.assertNotIn("--http", argv)
         self.assertNotIn("--ca-file", argv)
 
@@ -184,7 +186,7 @@ class PureFunctionTests(unittest.TestCase):
     def test_relative_paths_raise(self):
         for source, key in (("egress.py", "/k"), ("/e.py", "token"), ("./e.py", "/k")):
             with self.subTest(source=source, key=key), self.assertRaises(sandbox.UsageError):
-                sandbox.egress_argv(NAMES, "i", source, key, UPSTREAM)
+                sandbox.egress_argv(NAMES, "i", source, key, UPSTREAM, model="m-1")
         for workspace, task in (("ws", "/t/prompt.md"), ("/ws", "prompt.md"), ("../ws", "/t")):
             with self.subTest(workspace=workspace, task=task), self.assertRaises(sandbox.UsageError):
                 sandbox.agent_argv(NAMES, "i", workspace, task, "m", 5, "8g", "4")
@@ -460,7 +462,8 @@ class RunSandboxTests(RunSandboxCase):
         (mount,) = [a for a in egress if a.startswith(marker) and a.endswith(",target=/opt/egress.py,readonly")]
         source = mount[len(marker):-len(",target=/opt/egress.py,readonly")]
         self.assertTrue(os.path.isabs(source))
-        self.assertEqual(egress, sandbox.egress_argv(NAMES, "egress:img", source, str(self.key), UPSTREAM))
+        self.assertEqual(egress, sandbox.egress_argv(NAMES, "egress:img", source, str(self.key),
+                                                   UPSTREAM, model=self.args.model))
         self.assertEqual(seq[3], ("docker", ["docker", "network", "connect", "bridge", "aab-egress-r1"]))
         self.assertEqual(seq[4], ("docker", ["docker", "logs", "aab-egress-r1"]))
         logs_kw = [kw for kind, argv, kw in self.events if argv == ["docker", "logs", "aab-egress-r1"] and kw["timeout"] == 10]

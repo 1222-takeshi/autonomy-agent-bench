@@ -111,6 +111,8 @@ class CodexAdapterTest(unittest.TestCase):
             self.assertNotIn("unit-test-opaque", " ".join(candidate))
             egress = next(argv for argv in calls if "--network-alias" in argv)
             self.assertIn(image_ids["egress:tag"], egress)
+            self.assertEqual(egress[egress.index("--reasoning-effort") + 1], "medium")
+            self.assertIn('model_reasoning_effort="medium"', candidate)
             self.assertNotIn("--rm", egress)
             self.assertIn("type=bind,source=%s,target=/run/egress,readonly" % key_dir, egress)
             saved = json.loads((root / "sandbox.json").read_text())
@@ -119,6 +121,7 @@ class CodexAdapterTest(unittest.TestCase):
             self.assertEqual(saved["agent_image"]["ref"], "agent:alg-001")
             self.assertEqual(saved["limits"]["output_tokens"], 128000)
             self.assertEqual(saved["limits"]["max_requests"], 200)
+            self.assertEqual(saved["reasoning_effort"], "medium")
             self.assertNotIn(str(key_dir), json.dumps(saved))
             self.assertIs(saved["candidate_started"], True)
             for path, checksum in saved["files_sha256"].items():
@@ -154,6 +157,10 @@ class CodexAdapterTest(unittest.TestCase):
                 calls.clear()
                 with self.assertRaisesRegex(sandbox.UsageError, "must contain only access-token"):
                     sandbox.run_sandbox(args, env, docker=docker, popen=popen, out=io.StringIO())
+                failed = json.loads((root / "sandbox.json").read_text())
+                self.assertEqual((failed["client"], failed["model"], failed["candidate_started"]),
+                                 ("codex", "model", False))
+                self.assertNotIn("client_version", failed)
                 extra.rename(root / entry)
                 self.assertEqual(calls, [])
 
@@ -219,7 +226,7 @@ class CodexAdapterTest(unittest.TestCase):
             "model", None, request_limit=200)
         self.assertFalse(any("--max-turns" in arg for arg in args))
         argv = sandbox.egress_argv(sandbox.names("run"), "egress", "/egress.py", "/key",
-                                   ("https", "api.anthropic.com", 443), request_limit=200)
+                                   ("https", "api.anthropic.com", 443), model="model", request_limit=200)
         self.assertIn("egress", argv)
         self.assertEqual(argv[argv.index("--request-limit") + 1], "200")
 
@@ -234,10 +241,27 @@ class CodexAdapterTest(unittest.TestCase):
                          [("claude-code", 8), ("codex", 0)])
         self.assertIn("| client |", report.to_markdown(rows))
 
+    def test_report_groups_preflight_failure_with_the_only_observed_client_version(self):
+        def record(status, version=None):
+            evidence = {"client": "codex", "model": "model"}
+            if version:
+                evidence["client_version"] = version
+            return dict(case_id="ALG-001", agent="same", complete=True, status=status,
+                        record={"agent": {"sandbox": evidence}})
+
+        failed = record("infra_error")
+        rows = report.summarize([failed, record("pass", "0.174.0")])
+        self.assertEqual([(row["client_version"], row["infra_error"], row["scored"]) for row in rows],
+                         [("0.174.0", 1, 1)])
+        rows = report.summarize([failed, record("pass", "0.174.0"), record("pass", "0.175.0")])
+        self.assertEqual([(row["client_version"], row["infra_error"]) for row in rows],
+                         [(None, 1), ("0.174.0", 0), ("0.175.0", 0)])
+
 
 class ResponsesEgressTest(unittest.TestCase):
     def client(self, *, line="POST /v1/responses HTTP/1.1", extra="", **overrides):
-        body = {"model": "model", "stream": True, "input": [], "store": True}
+        body = {"model": "model", "stream": True, "input": [], "store": True,
+                "reasoning": {"effort": "xhigh", "summary": "auto"}}
         body.update(overrides)
         payload = json.dumps(body).encode()
         head = (f"{line}\r\nContent-Length: {len(payload)}\r\n{extra}"
@@ -247,6 +271,16 @@ class ResponsesEgressTest(unittest.TestCase):
         client.recv.return_value = head.encode("ascii") + payload
         client.getsockname.return_value = ("egress", 18888)
         return client
+
+    def test_responses_rejects_a_different_or_missing_reasoning_effort(self):
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536, reasoning_effort="xhigh")
+        with patch.object(egress, "read_key") as credential, patch.object(egress, "_write_log"):
+            for reasoning in (None, "xhigh", {}, {"effort": "high"}, {"effort": ["xhigh"]}):
+                with self.subTest(reasoning=reasoning):
+                    client = self.client(reasoning=reasoning)
+                    handler(client)
+                    client.sendall.assert_called_once_with(egress.BAD_REQUEST)
+            credential.assert_not_called()
 
     def test_only_fixed_model_and_text_with_local_tools_reach_upstream(self):
         invalid = [
@@ -262,7 +296,7 @@ class ResponsesEgressTest(unittest.TestCase):
             self.client(input=[{"type": "function_call_output", "output": [{"type": "input_image"}]}]),
             self.client(previous_response_id="another-response"),
         ]
-        handler = egress._responses_handler("model", "unused", 1, 10, 65536)
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536, reasoning_effort="xhigh")
         with patch.object(egress, "read_key") as credential, patch.object(egress, "_write_log"):
             for client in invalid:
                 handler(client)
@@ -273,7 +307,7 @@ class ResponsesEgressTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             key = Path(tmp) / "access-token"
             replacement = Path(tmp) / "replacement"
-            handler = egress._responses_handler("model", key, 2, 10, 65536)
+            handler = egress._responses_handler("model", key, 2, 10, 65536, reasoning_effort="xhigh")
             clients = [self.client(tools=[{"type": "function"}]) for _ in range(3)]
             with patch.object(egress.http.client, "HTTPSConnection") as connect, \
                     patch.object(egress, "_write_log"):
@@ -294,7 +328,9 @@ class ResponsesEgressTest(unittest.TestCase):
                 self.assertEqual(headers["Authorization"], "Bearer " + expected)
                 self.assertNotIn("OpenAI-Organization", headers)
                 self.assertNotIn(egress.RESPONSES_LITE_HEADER, headers)
-                self.assertIs(json.loads(call.kwargs["body"])["store"], False)
+                payload = json.loads(call.kwargs["body"])
+                self.assertIs(payload["store"], False)
+                self.assertEqual(payload["reasoning"], {"effort": "xhigh", "summary": "auto"})
             self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
             self.assertIn(b"429", clients[2].sendall.call_args.args[0])
 
@@ -305,7 +341,7 @@ class ResponsesEgressTest(unittest.TestCase):
                 key = root / "access-token"
                 key.write_text("mock-first")
                 key.chmod(0o600)
-                handler = egress._responses_handler("model", key, 1, 10, 65536)
+                handler = egress._responses_handler("model", key, 1, 10, 65536, reasoning_effort="xhigh")
                 replacement = root / "replacement"
                 if kind == "permissions":
                     replacement.write_text("mock-unsafe")
@@ -336,7 +372,7 @@ class ResponsesEgressTest(unittest.TestCase):
     def test_responses_lite_header_is_allowlisted_and_validated(self):
         header = "x-openai-internal-codex-responses-lite"
         inputs = [{"type": "additional_tools", "tools": [{"type": "custom", "name": "exec"}]}]
-        handler = egress._responses_handler("model", "unused", 3, 10, 65536)
+        handler = egress._responses_handler("model", "unused", 3, 10, 65536, reasoning_effort="xhigh")
         with patch.object(egress, "read_key", return_value="mock-bearer"), \
                 patch.object(egress.http.client, "HTTPSConnection") as connect, \
                 patch.object(egress, "_write_log"):
@@ -382,8 +418,18 @@ class ResponsesEgressTest(unittest.TestCase):
         ):
             with self.subTest(path=path, content_type=content_type, record=record):
                 client = Mock()
+                payload = json.dumps({
+                    "model": "claude-test", "tools": [{"name": "Bash", "input_schema": {"type": "object"}}],
+                    "messages": [{"role": "assistant", "content": [
+                        {"type": "tool_use", "id": "toolu_test", "name": "Bash", "input": {}}
+                    ]}, {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_test",
+                         "content": [{"type": "text", "text": "local file"}]}
+                    ]}],
+                }).encode()
                 client.recv.return_value = (b"POST " + path + b" HTTP/1.1\r\nHost: egress\r\n"
-                                            b"Accept-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}")
+                                            b"Accept-Encoding: gzip\r\nContent-Length: %d\r\n\r\n"
+                                            % len(payload) + payload)
                 connect = MagicMock()
                 upstream = connect.return_value.__enter__.return_value
                 if content_type == b"text/event-stream":
@@ -398,13 +444,15 @@ class ResponsesEgressTest(unittest.TestCase):
                     b"HTTP/1.1 200 OK\r\nContent-Type: " + content_type + framing + wire)
                 budget = egress._AttemptBudget(1)
                 handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
-                                                   connect, "x-api-key", 443, budget)
+                                                   connect, "x-api-key", 443, budget, model="claude-test")
                 with patch.object(egress, "_write_log") as log:
                     handler(client)
                     self.assertIn(call("messages metrics started\n"), log.call_args_list)
                     self.assertEqual(log.call_args, call("messages metrics " + record + "\n"))
                 self.assertTrue(b"".join(entry.args[0] for entry in client.sendall.call_args_list).endswith(body))
-                self.assertIn(b"Accept-Encoding: identity\r\n", upstream.sendall.call_args.args[0])
+                head, sent = upstream.sendall.call_args.args[0].split(b"\r\n\r\n", 1)
+                self.assertIn(b"Accept-Encoding: identity", head.split(b"\r\n"))
+                self.assertEqual(sent, payload)
                 client.sendall.reset_mock()
                 handler(client)
                 client.sendall.assert_called_once_with(egress.BUDGET_EXHAUSTED)
@@ -423,11 +471,52 @@ class ResponsesEgressTest(unittest.TestCase):
                 patch.object(egress.sys, "stdout", new=io.StringIO()) as out, \
                 patch.object(egress, "_write_log") as log:
             self.assertEqual(egress.main(["--http", "18888=example.test:80",
-                                          "--key-file", "fixture", "--measure-messages"]), 0)
+                                          "--key-file", "fixture", "--anthropic-model", "model"]), 0)
             self.assertEqual(out.getvalue(), "ready 18888\n")
         server.shutdown.assert_called_once()
         server.server_close.assert_called_once()
         log.assert_called_once_with("egress attempts 0\n")
+
+    def test_empty_model_does_not_fall_back_to_unfiltered_gateway(self):
+        with patch.object(egress, "start") as start, patch.object(egress, "read_key") as credential, \
+                patch.object(egress.sys, "stderr", new=io.StringIO()):
+            self.assertEqual(egress.main(["--http", "18888=example.test:80",
+                                          "--key-file", "fixture", "--anthropic-model", ""]), 2)
+        start.assert_not_called()
+        credential.assert_not_called()
+
+    def test_messages_rejects_external_inputs_and_wrong_model_before_upstream(self):
+        connect = Mock()
+        budget = egress._AttemptBudget(1)
+        handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                           connect, "x-api-key", 443, budget, model="model")
+        invalid = [
+            b'{"model":"different","model":"model","messages":[]}',
+            b'{"model":"model","messages":[],"temperature":NaN}',
+        ]
+        invalid.extend(json.dumps({"model": "model", "messages": [], **bad}).encode() for bad in (
+            {"model": "different"},
+            {"tools": [{"type": "web_search_20250305", "name": "web_search"}]},
+            {"tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]},
+            {"tools": [{"type": "code_execution_20260120", "name": "code_execution"}]},
+            {"tools": [{"type": "custom", "name": "WebFetch", "input_schema": {"type": "object"}}]},
+            {"tools": [None]},
+            {"mcp_servers": [{"type": "url", "url": "https://example.test"}]},
+            {"container": "container-id"},
+            {"messages": [{"role": "user", "content": [{"type": "tool_result", "content": [
+                {"type": "image", "source": {"type": "url", "url": "https://example.test"}}
+            ]}]}]},
+        ))
+        for path in (b"/v1/messages", b"/v1/messages/count_tokens"):
+            for body in invalid:
+                with self.subTest(path=path, body=body):
+                    client = Mock()
+                    client.recv.return_value = (b"POST " + path + b" HTTP/1.1\r\n"
+                                                b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                    handler(client)
+                    client.sendall.assert_called_once_with(egress.BAD_REQUEST)
+        connect.assert_not_called()
+        self.assertEqual(budget.close(), 0)
 
     def test_wire_metrics_deduplicate_finished_tool_events_and_preserve_cache_missingness(self):
         tool = {"type": "custom_tool_call", "call_id": "call-one"}
@@ -493,7 +582,7 @@ class ResponsesEgressTest(unittest.TestCase):
                         saved, {"tool_calls": 2, "output_tokens": 20}), ["output_tokens", "tool_calls"])
 
     def test_upstream_error_bodies_never_reach_the_candidate(self):
-        handler = egress._responses_handler("model", "unused", 1, 10, 65536)
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536, reasoning_effort="xhigh")
         client = self.client()
         with patch.object(egress, "read_key", return_value="mock-bearer"), \
                 patch.object(egress.http.client, "HTTPSConnection") as connect, patch.object(egress, "_write_log") as log:

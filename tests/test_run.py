@@ -368,14 +368,39 @@ class CliOutcomes(RunnerCase):
         self.assertFalse(self.verify_called())
 
     def test_recognized_sandbox_without_evidence_is_ungraded(self):
-        path = self.tmp / "sandbox.json"
-        path.write_text(json.dumps({
-            "name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"],
-        }))
-        result = {"started": True, "timed_out": False, "exit_code": 2}
-        with mock.patch.object(run, "run_agent", return_value=result), \
-                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
-            self.assertEqual(self.cli(agent=path), 3)
+        agent = self.tmp / "sandbox.json"
+        for index, invocation in enumerate((
+                ["-m", "bench.sandbox"], ["-u", "-m", "bench.sandbox"],
+                ["-u", "-X", "dev", "bench/sandbox.py"], ["-um", "bench.sandbox"])):
+            with self.subTest(invocation=invocation):
+                agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, *invocation]}))
+                result = {"started": True, "timed_out": False, "exit_code": 2}
+                with mock.patch.object(run, "run_agent", return_value=result), \
+                        mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+                    self.assertEqual(self.cli(agent=agent, run_id=f"no-evidence-{index}"), 3)
+                record = self.record()
+                self.assertEqual(record["status_reason"], "agent_start_failed")
+                self.assertFalse(record["graded"])
+                self.assertFalse(self.verify_called())
+
+    def test_sandbox_requires_evidence_from_this_attempt(self):
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-um", "bench.sandbox"]}))
+
+        def stale_evidence(argv, cwd, env, *args):
+            Path(env["BENCH_SANDBOX_FILE"]).write_text(json.dumps({
+                "sandbox_id": "other-attempt", "candidate_started": True,
+                "sandbox_cleanup_verified": True, "client": "codex",
+            }))
+            Path(env["BENCH_USAGE_FILE"]).write_text(json.dumps({
+                "schema_version": 2, "source": "transcript+egress", "tool_calls": 1, "output_tokens": 1,
+            }))
+            return {"started": True, "timed_out": False, "exit_code": 0}
+
+        with mock.patch.object(run, "run_agent", side_effect=stale_evidence), \
+                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True) as cleanup:
+            self.assertEqual(self.cli(agent=agent), 3)
+        cleanup.assert_called_once()
         self.assertEqual(self.record()["status_reason"], "agent_start_failed")
         self.assertFalse(self.verify_called())
 

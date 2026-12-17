@@ -17,8 +17,10 @@ from pathlib import Path
 
 if __package__:
     from . import codex
+    from .egress import CLAUDE_TOOLS
 else:
     import codex
+    from egress import CLAUDE_TOOLS
 
 
 SCHEMA_VERSION = 2
@@ -29,7 +31,7 @@ DUMMY_OAUTH_TOKEN = "sk-ant-oat01-bench-dummy"  # public-check: allow token
 CLIENTS = ("claude-code", "codex")
 OPENAI_UPSTREAM = ("https", "api.openai.com", 443)
 CLIENT_AUTHS = ("api-key", "oauth")
-AGENT_TOOLS = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
+AGENT_TOOLS = ",".join(CLAUDE_TOOLS)
 DENIED_TOOLS = ("WebFetch", "WebSearch")
 PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY")
 CLEAR_PROXY_ENV = tuple(
@@ -151,7 +153,8 @@ def parse_endpoint(url):
 
 
 def egress_argv(names, egress_image, egress_src, key_file, upstream,
-                auth_style="both", *, openai_model=None, request_limit=None, rotate=False):
+                auth_style="both", *, model, client="claude-code", reasoning_effort=None,
+                request_limit=None, rotate=False):
     """Return the ``docker run`` argv for the egress gateway container.
 
     ``upstream`` is ``(scheme, host, port)``; the route flag is ``--https`` for
@@ -161,6 +164,8 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
     """
     if (not os.path.isabs(egress_src)) or (not os.path.isabs(key_file)):
         raise UsageError("egress source and key file must be absolute")
+    if not isinstance(model, str) or not model.strip():
+        raise UsageError("egress requires a model")
     scheme, host, port = upstream
     route_flag = "--https" if scheme == "https" else "--http"
     key_target = "/run/egress/key"
@@ -171,10 +176,12 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
     extra = []
     if request_limit is not None:
         extra.extend(("--request-limit", str(request_limit), "--max-connections", "4"))
-    if openai_model is not None:
-        extra.extend(("--openai-model", openai_model))
+    if client == "codex":
+        if reasoning_effort not in codex.REASONING_EFFORTS:
+            raise UsageError("invalid Codex reasoning effort")
+        extra.extend(("--openai-model", model, "--reasoning-effort", reasoning_effort))
     else:
-        extra.append("--measure-messages")
+        extra.extend(("--anthropic-model", model))
     return [
         "docker", "run", "-d",
         "--name", names["egress"],
@@ -246,7 +253,7 @@ def client_command(model, max_turns, *, request_limit=None):
         "exec claude -p \"$(cat /run/task/PROMPT.md)\" --model \"$0\" "
         "--output-format stream-json --verbose "
         + turns_flag + "--permission-mode acceptEdits "
-        "--allowedTools \"$2\" --disallowedTools \"$3\" \"$4\" "
+        "--tools \"$2\" --allowedTools \"$2\" --disallowedTools \"$3\" \"$4\" "
         "--strict-mcp-config --no-session-persistence",
         model, str(max_turns) if turns_flag else "", AGENT_TOOLS, DENIED_TOOLS[0], DENIED_TOOLS[1],
     ]
@@ -493,11 +500,14 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     client = getattr(args, "client", "claude-code")
     client_auth = getattr(args, "client_auth", "api-key")
     effort = getattr(args, "reasoning_effort", None)
+    if client == "codex" and effort is None:
+        effort = codex.DEFAULT_REASONING_EFFORT
     sandbox_id = env.get("BENCH_SANDBOX_ID")
     manifest_file = env.get("BENCH_SANDBOX_FILE")
     if client == "codex" and not manifest_file:
         manifest_file = Path(env["BENCH_USAGE_FILE"]).with_name("sandbox.json")
-    evidence = {"candidate_started": False}
+    evidence = {"candidate_started": False, "client": client, "model": args.model,
+                "client_auth": client_auth, "reasoning_effort": effort}
     if sandbox_id:
         evidence["sandbox_id"] = sandbox_id
     if manifest_file:
@@ -518,7 +528,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     request_limit = getattr(args, "max_requests", None)
     if request_limit is not None:
         _parse_decimal_int(str(request_limit), "max_requests")
-    egress_options = {"request_limit": request_limit}
+    egress_options = {"request_limit": request_limit, "model": args.model, "client": client,
+                      "reasoning_effort": effort}
     if client == "codex":
         if upstream != OPENAI_UPSTREAM or args.auth_style != "bearer":
             raise UsageError("Codex requires https://api.openai.com with bearer auth")
@@ -527,7 +538,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         key_file = _codex_credential(args, workspace)
         if request_limit is None:
             raise UsageError("Codex requires --max-requests")
-        egress_options.update(openai_model=args.model, rotate=client_auth == "oauth")
+        egress_options["rotate"] = client_auth == "oauth"
     elif effort is not None:
         raise UsageError("--reasoning-effort requires --client codex")
 
@@ -563,10 +574,9 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             for arg in egress_command
         ]
         evidence.update({
-            "client": client, "client_version": version, "model": args.model,
+            "client_version": version,
             "agent_image": agent_image, "egress_image": egress_image,
             "agent_argv": agent_command, "egress_argv": safe_egress,
-            "client_auth": client_auth, "reasoning_effort": effort,
             "limits": {"wall_seconds": wall_seconds, "tool_calls": tool_calls,
                        "tool_call_unit": "model_emitted_call",
                        "output_tokens": output_limit,
