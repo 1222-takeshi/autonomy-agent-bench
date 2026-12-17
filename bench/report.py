@@ -3,8 +3,9 @@
 ``bench.run`` writes one ``run.json`` manifest per case/run under
 ``<runs-dir>/<case id>/<run id>/run.json``. This module reads those manifests
 without running a model or Docker and summarises them into a Markdown (or JSON)
-table with one row per case, agent and client version. The output never carries the agent argv,
-environment values or host paths, which may hold local or secret data.
+table with one row per case, agent, client version and upstream response model.
+The output never carries the agent argv, environment values or host paths,
+which may hold local or secret data.
 """
 import argparse
 import json
@@ -20,8 +21,9 @@ NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.
 
 HEADER = (
     "| case | agent | client | model | runs | pass | task_fail | invalid | infra | incomplete "
-    "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools |\n"
-    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools "
+    "| response model |\n"
+    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
 )
 # float(n) and n / d round to nearest and raise OverflowError once the result
 # reaches this halfway point above the largest float; json.loads accepts ints
@@ -149,7 +151,7 @@ def _client_identity(record):
 
 
 def summarize(runs):
-    """Collapse runs into one row per case, agent and client version.
+    """Collapse runs by case, agent, client version and upstream response model.
 
     ``infra_error`` and incomplete runs are counted and shown, but excluded from
     ``scored`` and from the medians. A duration that is not finite or is negative,
@@ -172,11 +174,13 @@ def summarize(runs):
         # 事前確認で版を取得できなかった試行は、同じ構成に版が一つだけあればそこへ計上する。
         if key[-1] and not version and run["status"] == "infra_error" and len(known) == 1:
             version, = known
-        grouped.setdefault((*key, version), []).append(run)
+        response_model = _info_of(run["record"], "agent", "sandbox", "response_model")
+        if not isinstance(response_model, str) or not response_model.strip():
+            response_model = ""
+        grouped.setdefault((*key, version, response_model), []).append(run)
 
     rows = []
-    for case_id, agent, client, version in sorted(grouped):
-        group = grouped[(case_id, agent, client, version)]
+    for (case_id, agent, client, version, response_model), group in sorted(grouped.items()):
         scored = [r for r in group if r["status"] in SCORED_STATUSES]
 
         model = None
@@ -219,6 +223,7 @@ def summarize(runs):
             "client": client or None,
             "client_version": version or None,
             "model": model,
+            "response_model": response_model or None,
             "runs": len(group),
             "pass": counts["pass"],
             "task_fail": counts["task_fail"],
@@ -268,6 +273,7 @@ def to_markdown(rows):
             str(row["median_minutes"]) if row["median_minutes"] is not None else "-",
             _int_cell(row["median_output_tokens"]), _int_cell(row["median_input_tokens"]),
             _int_cell(row.get("median_cache_read_input_tokens")), _int_cell(row["median_tool_calls"]),
+            _str_cell(row.get("response_model")),
         ]
         lines.append("| " + " | ".join(cells) + " |\n")
     return "".join(lines) + "\n" + NOTES + "\n"

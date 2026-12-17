@@ -447,6 +447,53 @@ class CliOutcomes(RunnerCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Isolate a model run", result.stdout)
 
+    def test_rerun_uses_the_launcher_saved_by_the_original_attempt(self):
+        repo = Path(run.sandbox_launcher.__file__).resolve().parents[1]
+        original_checkout = self.tmp / "original-checkout"
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+            dest = original_checkout / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repo / filename, dest)
+        original_launcher = original_checkout / "bench/sandbox.py"
+        original_adapter = original_launcher.with_name("codex.py")
+        with original_adapter.open("a", encoding="utf-8") as handle:
+            handle.write('\nprint("adapter from original attempt")\n')
+
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox",
+                                     "argv": [sys.executable, "-m", "bench.sandbox", "--help"]}))
+        with mock.patch.object(run.sandbox_launcher, "__file__", str(original_launcher)), \
+                mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+            self.assertEqual(self.cli(agent=agent, run_id="original"), 3)
+        saved_argv = self.record()["agent"]["launcher_argv"]
+        self.assertIn("adapter from original attempt", (self.run_dir / "agent.stdout").read_text())
+        original_snapshot = self.run_dir / "sandbox"
+
+        agent.write_text(json.dumps({"name": "sandbox", "argv": saved_argv}))
+        with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
+            self.assertEqual(self.cli(agent=agent, run_id="retry",
+                                      extra=("--rerun-of", "original", "--reason", "retry")), 3)
+        self.assertIn("adapter from original attempt", (self.run_dir / "agent.stdout").read_text())
+        self.assertEqual(self.record()["rerun_of"], "original")
+        self.assertEqual(Path(self.record()["agent"]["launcher_argv"][2]),
+                         self.run_dir / "sandbox/bench/sandbox.py")
+        for source in original_snapshot.rglob("*"):
+            if source.is_file() and source.suffix != ".pyc":
+                copied = self.run_dir / "sandbox" / source.relative_to(original_snapshot)
+                self.assertEqual(copied.read_bytes(), source.read_bytes())
+
+    def test_missing_explicit_launcher_stops_instead_of_using_current_checkout(self):
+        agent = self.tmp / "sandbox.json"
+        missing = self.tmp / "missing" / "sandbox/bench/sandbox.py"
+        agent.write_text(json.dumps({"name": "sandbox",
+                                     "argv": [sys.executable, str(missing), "--help"]}))
+        with mock.patch.object(run, "run_agent") as launch:
+            self.assertEqual(self.cli(agent=agent), 2)
+        launch.assert_not_called()
+        self.assertEqual(self.err, "cannot save sandbox launcher sources\n")
+        self.assertFalse((self.run_dir / "sandbox/bench/sandbox.py").exists())
+
     def test_sandbox_requires_evidence_from_this_attempt(self):
         agent = self.tmp / "sandbox.json"
         agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-um", "bench.sandbox"]}))

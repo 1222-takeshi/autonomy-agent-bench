@@ -16,8 +16,9 @@ HOST_PATH = "/home/someuser/private/workdir"  # public-check: allow home-path
 NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.md)."
 HEADER = (
     "| case | agent | client | model | runs | pass | task_fail | invalid | infra | incomplete "
-    "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools |\n"
-    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools "
+    "| response model |\n"
+    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
 )
 
 
@@ -188,6 +189,28 @@ class SummarizeTests(ReportTestCase):
         self.assertEqual(self.row("B", "gamma")["model"], "m3")
         self.assertIsNone(self.row("A", "?")["model"])
 
+    def test_response_models_have_separate_rows_including_missing_evidence(self):
+        for index, (status, observed) in enumerate((
+                ("pass", {"response_model": "served-a"}),
+                ("task_fail", {"response_model": "served-b"}),
+                ("pass", {"response_model": None}),
+                ("infra_error", {}))):
+            run_id = f"r{index}"
+            record = make_record("A", run_id, "alpha", status, 60, model="requested")
+            record["agent"]["sandbox"] = {"client": "codex", "client_version": "0.174.0",
+                                          "model": "requested", **observed}
+            self.put("A", run_id, record)
+
+        rows = self.rows()
+        self.assertEqual([(row["model"], row["response_model"], row["runs"],
+                           row["infra_error"], row["pass_rate"]) for row in rows],
+                         [("requested", None, 2, 1, 1.0),
+                          ("requested", "served-a", 1, 0, 1.0),
+                          ("requested", "served-b", 1, 0, 0.0)])
+        data_lines = report.to_markdown(rows).splitlines()[2:5]
+        self.assertEqual([line.split("|")[-2].strip() for line in data_lines],
+                         ["-", "served-a", "served-b"])
+
     def test_null_usage_and_bad_fields_are_ignored_and_minutes_rounded(self):
         self.build_fixture()
         row = self.row("B", "beta|x")
@@ -290,8 +313,8 @@ class MarkdownTests(unittest.TestCase):
         ]
         expected = (
             HEADER
-            + "| A | alpha | codex 0.174.0 | m1 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 42 | 20 |\n"
-            + "| B | beta\\|x | - | - | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - | - |\n"
+            + "| A | alpha | codex 0.174.0 | m1 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 42 | 20 | - |\n"
+            + "| B | beta\\|x | - | - | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - | - | - |\n"
             + "\n" + NOTES + "\n"
         )
         self.assertEqual(report.to_markdown(rows), expected)

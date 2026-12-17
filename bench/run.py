@@ -501,8 +501,8 @@ def _record_sandbox(ctx, sandbox, args):
                 files[filename] = workspace.sha256_file(path)
 
 
-def _sandbox_args(argv):
-    """Return launcher arguments when argv names the sandbox Python entry point."""
+def _sandbox_invocation(argv):
+    """Return the explicit script path (if any) and sandbox launcher arguments."""
     args = iter(argv[1:])
     for arg in args:
         if arg == "--":
@@ -517,23 +517,29 @@ def _sandbox_args(argv):
                 return None
             value = attached or next(args, "")
             if option == "m":
-                return list(args) if value == "bench.sandbox" else None
+                return (None, list(args)) if value == "bench.sandbox" else None
         elif arg == "--check-hash-based-pycs":
             next(args, None)
     else:
         return None
-    return list(args) if Path(arg).parts[-2:] == ("bench", "sandbox.py") else None
+    script = Path(arg)
+    return (script, list(args)) if script.parts[-2:] == ("bench", "sandbox.py") else None
 
 
 def _agent_command(argv, workspace_dir):
-    launcher_args = _sandbox_args(argv)
-    if launcher_args is None:
+    invocation = _sandbox_invocation(argv)
+    if invocation is None:
         return argv, workspace_dir, False
+    script, launcher_args = invocation
     # 保存版から起動し、bundle と環境変数を Python の探索から外す。
     run_dir = workspace_dir.parent
     launcher = sandbox_launcher.saved_launcher(run_dir)
-    sandbox_launcher._snapshot_sources(run_dir)
     repo = Path(sandbox_launcher.__file__).resolve().parent.parent
+    source_root = script.absolute().parents[1] if script is not None else repo
+    try:
+        sandbox_launcher._snapshot_sources(run_dir, source_root)
+    except OSError:
+        raise UsageError("cannot save sandbox launcher sources") from None
     return [sys.executable, "-Esu", str(launcher), *launcher_args], repo, True
 
 
@@ -718,10 +724,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         ctx = _preconditions(args)
+        return _execute(args, ctx)
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
-    return _execute(args, ctx)
 
 
 if __name__ == "__main__":

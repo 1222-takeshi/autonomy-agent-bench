@@ -221,10 +221,16 @@ class OutputTests(HugeIntCase):
         self.put_mixed_runs()
         code, out, err = self.run_main("--runs-dir", str(self.runs))
         self.assertEqual(code, 0, err)
-        line = [ln for ln in out.splitlines() if ln.startswith("| A |")][0]
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        self.assertEqual(cells[4], "3")
-        self.assertEqual(cells[-5:], ["1.5", "200", "200", "-", "200"])
+        lines = out.splitlines()
+        line = next(ln for ln in lines if ln.startswith("| A |"))
+        columns = [cell.strip() for cell in lines[0].strip("|").split("|")]
+        cells = dict(zip(columns, (cell.strip() for cell in line.strip("|").split("|"))))
+        self.assertEqual(cells["runs"], "3")
+        self.assertEqual(cells["median min"], "1.5")
+        self.assertEqual(cells["median out tokens"], "200")
+        self.assertEqual(cells["median in tokens"], "200")
+        self.assertEqual(cells["median cache read tokens"], "-")
+        self.assertEqual(cells["median tools"], "200")
 
     def test_only_huge_values_give_null_medians_in_json_and_dashes_in_markdown(self):
         self.put_run("r1", "pass", HUGE, usage(HUGE, HUGE, HUGE))

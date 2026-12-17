@@ -647,6 +647,35 @@ class RunSandboxTests(RunSandboxCase):
         self.assertEqual(self.docker_calls().count(TEARDOWN[0]), 2)
         self.assertIn(TEARDOWN[-1], self.docker_calls())
 
+    def test_saved_egress_mount_redacts_multiline_credential_paths(self):
+        manifest = self.usage.with_name("sandbox.json")
+        self.env["BENCH_SANDBOX_FILE"] = str(manifest)
+        key_dir = self.tmp / "private\nfixture"
+        key_dir.mkdir(mode=0o700)
+        for auth, path, mount_source, target in (
+                ("api-key", self.tmp / "api\nkey", None, "/run/egress/key"),
+                ("oauth", key_dir / "access-token", key_dir, "/run/egress")):
+            with self.subTest(auth=auth):
+                path.touch(mode=0o600)
+                self.args.key_file = str(path)
+                self.args.client = "codex"
+                self.args.client_auth = auth
+                self.args.auth_style = "bearer"
+                self.args.endpoint = "https://api.openai.com"
+                self.args.max_requests = 1
+                self.args.max_turns = None
+                self.reset()
+                with mock.patch.object(sandbox, "_inspect_image", return_value={"id": "image"}), \
+                        mock.patch.object(sandbox, "_client_version", return_value="0.174.0"), \
+                        mock.patch.object(sandbox, "_snapshot_sources", return_value={}):
+                    self.assertEqual(self.run_it([result()]), 0)
+                (executed,) = [argv for argv in self.docker_calls() if "--network-alias" in argv]
+                saved = json.loads(manifest.read_text())["egress_argv"]
+                mount = f"type=bind,source={mount_source or path},target={target},readonly"
+                self.assertIn(mount, executed)
+                self.assertEqual(saved, [f"type=bind,source=<credential>,target={target},readonly"
+                                         if arg == mount else arg for arg in executed])
+
     def test_loose_key_file_raises_before_any_docker_call(self):
         for mode in (0o644, 0o660, 0o666):
             with self.subTest(mode=oct(mode)):

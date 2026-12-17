@@ -156,13 +156,14 @@ def parse_endpoint(url):
 
 def egress_argv(names, egress_image, egress_src, key_file, upstream,
                 auth_style="both", *, model, client="claude-code", reasoning_effort=None,
-                request_limit=None, rotate=False):
+                request_limit=None, rotate=False, redact_credential=False):
     """Return the ``docker run`` argv for the egress gateway container.
 
     ``upstream`` is ``(scheme, host, port)``; the route flag is ``--https`` for
     ``https`` and ``--http`` otherwise. ``--auth-style`` always follows the key
     file, which makes runs self-describing. HTTPS upstreams rely on the image's
-    system CA store, so no ``--ca-file`` is passed.
+    system CA store, so no ``--ca-file`` is passed. Use ``redact_credential``
+    to build the representation for the run record.
     """
     if (not os.path.isabs(egress_src)) or (not os.path.isabs(key_file)):
         raise UsageError("egress source and key file must be absolute")
@@ -171,10 +172,13 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
     scheme, host, port = upstream
     route_flag = "--https" if scheme == "https" else "--http"
     key_target = "/run/egress/key"
-    key_mount = "type=bind,source=%s,target=%s,readonly" % (key_file, key_target)
+    mount_source, mount_target = key_file, key_target
     if rotate:
         key_target = "/run/egress/access-token"
-        key_mount = "type=bind,source=%s,target=/run/egress,readonly" % Path(key_file).parent
+        mount_source, mount_target = Path(key_file).parent, "/run/egress"
+    if redact_credential:
+        mount_source = "<credential>"
+    key_mount = "type=bind,source=%s,target=%s,readonly" % (mount_source, mount_target)
     extra = []
     if request_limit is not None:
         extra.extend(("--request-limit", str(request_limit), "--max-connections", "4"))
@@ -477,13 +481,14 @@ def saved_launcher(directory):
     return directory / "sandbox/bench/sandbox.py"
 
 
-def _snapshot_sources(directory):
-    repo = Path(__file__).resolve().parent.parent
+def _snapshot_sources(directory, source_root=None):
+    if source_root is None:
+        source_root = Path(__file__).resolve().parent.parent
     sources = ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
                "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
     checksums = {}
     for relative in sources:
-        source = repo / relative
+        source = source_root / relative
         content = source.read_bytes()
         saved = Path("sandbox") / relative
         dest = directory / saved
@@ -575,22 +580,19 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         egress_image = _inspect_image(docker, args.egress_image)
         version = _client_version(docker, client, agent_image["id"])
         files = _snapshot_sources(manifest_file.parent)
-        egress_command = egress_argv(
-            names_obj, egress_image["id"], saved_launcher(manifest_file.parent).with_name("egress.py"),
-            key_file, upstream, args.auth_style, **egress_options)
+        egress_inputs = (names_obj, egress_image["id"],
+                         saved_launcher(manifest_file.parent).with_name("egress.py"),
+                         key_file, upstream, args.auth_style)
+        egress_command = egress_argv(*egress_inputs, **egress_options)
         agent_command = agent_argv(
             names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
             args.max_turns, args.memory, args.cpus, client_auth,
             client=client, reasoning_effort=effort, request_limit=request_limit)
-        safe_egress = [
-            re.sub(r"^type=bind,source=.*,target=(/run/egress(?:/key)?),readonly$",
-                   r"type=bind,source=<credential>,target=\1,readonly", arg)
-            for arg in egress_command
-        ]
         evidence.update({
             "client_version": version,
             "agent_image": agent_image, "egress_image": egress_image,
-            "agent_argv": agent_command, "egress_argv": safe_egress,
+            "agent_argv": agent_command,
+            "egress_argv": egress_argv(*egress_inputs, redact_credential=True, **egress_options),
             "limits": {"wall_seconds": wall_seconds, "tool_calls": tool_calls,
                        "tool_call_unit": "model_emitted_call",
                        "output_tokens": output_limit,
