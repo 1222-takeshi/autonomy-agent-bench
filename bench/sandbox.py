@@ -471,19 +471,33 @@ def _client_version(docker, client, image):
     raise UsageError("cannot verify sandbox client version")
 
 
+def saved_launcher(directory):
+    return directory / "sandbox/bench/sandbox.py"
+
+
 def _snapshot_sources(directory):
     repo = Path(__file__).resolve().parent.parent
     sources = ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
                "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
     checksums = {}
     for relative in sources:
-        content = (repo / relative).read_bytes()
+        source = repo / relative
+        content = source.read_bytes()
         saved = Path("sandbox") / relative
         dest = directory / saved
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content)
+        if source != dest:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
         checksums[saved.as_posix()] = hashlib.sha256(content).hexdigest()
     return checksums
+
+
+def _manifest_path(client, env):
+    if env.get("BENCH_SANDBOX_FILE"):
+        return Path(env["BENCH_SANDBOX_FILE"]).resolve()
+    if client == "codex" and env.get("BENCH_USAGE_FILE"):
+        return Path(env["BENCH_USAGE_FILE"]).resolve().with_name("sandbox.json")
+    return None
 
 
 def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sys.stdout):
@@ -503,9 +517,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     if client == "codex" and effort is None:
         effort = codex.DEFAULT_REASONING_EFFORT
     sandbox_id = env.get("BENCH_SANDBOX_ID")
-    manifest_file = env.get("BENCH_SANDBOX_FILE")
-    if client == "codex" and not manifest_file:
-        manifest_file = Path(env["BENCH_USAGE_FILE"]).with_name("sandbox.json")
+    manifest_file = _manifest_path(client, env)
     evidence = {"candidate_started": False, "client": client, "model": args.model,
                 "response_model": None,
                 "client_auth": client_auth, "reasoning_effort": effort}
@@ -560,10 +572,9 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         agent_image = _inspect_image(docker, agent_ref)
         egress_image = _inspect_image(docker, args.egress_image)
         version = _client_version(docker, client, agent_image["id"])
-        manifest_path = Path(manifest_file)
-        files = _snapshot_sources(manifest_path.parent)
+        files = _snapshot_sources(manifest_file.parent)
         egress_command = egress_argv(
-            names_obj, egress_image["id"], manifest_path.parent / "sandbox/bench/egress.py",
+            names_obj, egress_image["id"], saved_launcher(manifest_file.parent).with_name("egress.py"),
             key_file, upstream, args.auth_style, **egress_options)
         agent_command = agent_argv(
             names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
@@ -776,7 +787,14 @@ def main(argv=None):
     parser.add_argument("--memory", default="8g")
     parser.add_argument("--cpus", default="4")
     try:
+        argv = sys.argv[1:] if argv is None else argv
         args = parser.parse_args(argv)
+        manifest = _manifest_path(args.client, os.environ)
+        if manifest is not None:
+            launcher = saved_launcher(manifest.parent)
+            if Path(__file__).resolve() != launcher:
+                _snapshot_sources(manifest.parent)
+                os.execv(sys.executable, [sys.executable, "-Esu", str(launcher), *argv])
         return run_sandbox(args, os.environ)
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")

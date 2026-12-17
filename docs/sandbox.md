@@ -16,7 +16,7 @@ host ─ bench.run ─ bench.sandbox
 
 ## 使い方
 
-agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m bench.sandbox` 形式も含めて、runner と同じ Python とチェックアウト内の launcher の絶対パスで起動する。launcher の作業ディレクトリはチェックアウトのルートで、候補の workspace は `BENCH_WORKSPACE` で渡す。
+agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m bench.sandbox` 形式も含めて、run ディレクトリ内に保存した launcher を runner と同じ Python と `-Esu` で起動する。adapter と egress も同じ保存版を使う。launcher の作業ディレクトリはチェックアウトのルートで、候補の workspace は `BENCH_WORKSPACE` で渡す。
 
 ```json
 {"name": "claude-code-<model>",
@@ -48,7 +48,7 @@ agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m
 
 各ケースの catalog 固定採点 image を `BASE_IMAGE` に指定して [Codex 用 Dockerfile](../cases/env/agent-codex/Dockerfile) をビルドする。公式 Linux x86-64 CLI 0.174.0 の tarball は SHA-256 で検証する。実行前にローカルの image ID を解決し、ネットワークなしで `--version` を確認する。再現用に実行 image の tar も非公開で保管する。クライアント間の比較では Codex 用 Dockerfile の `BASE_IMAGE` に同じケースの Claude Code 用 image を指定して両 CLI 入りの image を作り、両構成でその同一 image ID を使う。採点用の CPU・メモリ・入力・image は catalog に合わせる。
 
-Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` を中継する。モデルと `reasoning.effort` を設定値に照合する。推論強度を省略した場合は `medium` を CLI・中継・記録に明示する。ヘッダーを組み直し、`store: false` を指定する。認証先からのリダイレクトやエラー本文は中継しない。
+Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` を中継する。モデルと `reasoning.effort` を設定値に照合する。推論強度を省略した場合は `medium` を CLI・中継・記録に明示する。ヘッダーを組み直し、`store: false` を指定する。上流の認証先は固定し、リダイレクトを拒否する。HTTP エラーはステータスだけを伝え、SSE の `response.failed` と `error` は固定のエラーコードと文言に置き換える。SSE はフレーム単位で確認し、上限は 8 MiB とする。
 
 `--max-requests` は両クライアント共通の上流試行数上限（リトライを含む）。比較対象は同じ値で実行する。既存の Claude Code 専用 `--max-turns` は CLI の論理ターン上限であり、上流試行数の計測条件には使わない。ケースの壁時計・出力 tokens・ツール回数の共通予算は [runner](runner.md) が照合する。比較する構成は上限と計数単位を揃える。ツール回数の単位は両クライアントでモデルが発行した呼び出し1回とし、`sandbox.json` の `limits.tool_call_unit` に記録する。呼び出し内の Bash や Code Mode の各操作は個別に数えない。
 
@@ -106,7 +106,7 @@ container の中のファイルからは書き換えられない。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
 - Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
 - egress は生成応答ごとにツール回数・入出力トークン数・キャッシュ読取数・実応答モデルを記録する。入出力トークン数とツール回数には候補が egress へ直接送った生成リクエストも含める。入力トークン数は全生成応答の上流計測が揃えば合計し、欠損時は `null` とする。トークン数照会と送信前の接続失敗は上流試行数に含め、出力とツール呼び出しは 0 として記録する。停止時に egress が出力する総試行数と照合し、生成の完了が一度も確認できない場合や、送信開始後の中断・ログ欠損で使用量を確定できない場合は、該当する予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
-- 実応答モデルは、Claude Code では Messages 応答の `model`、Codex では上流の `OpenAI-Model` ヘッダーから取得する。全生成応答の実応答モデルが揃い、一致した場合は `sandbox.json` の `response_model` に記録する。欠損・混在時は `null` とする。要求モデルは `model` に記録する。[Codex の応答モデル仕様](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/codex-api/src/common.rs#L195-L197)
+- 実応答モデルは、Claude Code では Messages 応答の `model`、Codex では上流の HTTP `OpenAI-Model` と SSE 内のモデルヘッダーを照合する。全生成応答で実応答モデルを特定でき、同じ値なら `sandbox.json` の `response_model` に記録する。モデルの欠損、HTTP と SSE の不一致、生成応答間の混在があれば `null` とする。要求モデルは `model` に記録する。[Codex の SSE 実装](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/codex-api/src/sse/responses.rs#L195-L213)
 - 両クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
 
 ## 残る限界

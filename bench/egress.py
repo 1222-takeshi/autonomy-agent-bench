@@ -38,6 +38,11 @@ MESSAGES_PATH = b"/v1/messages"
 COUNT_TOKENS_PATH = MESSAGES_PATH + b"/count_tokens"
 CLAUDE_TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite")
 MODEL_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}"
+RESPONSE_MODEL_HEADERS = ("openai-model", "x-openai-model")
+RESPONSES_FAILURE = (
+    b'event: response.failed\ndata: {"type":"response.failed","response":'
+    b'{"error":{"code":"upstream_error","message":"Upstream response failed"}}}\n\n'
+)
 MESSAGES_FIELDS = frozenset({
     "model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
     "thinking", "output_config", "metadata", "stop_sequences",
@@ -557,12 +562,31 @@ class _StreamMetrics:
 class _ResponsesMetrics(_StreamMetrics):
     prefix = "responses"
 
+    def __init__(self):
+        super().__init__()
+        self.model_conflict = False
+
+    def observe_model(self, value):
+        # Codex は SSE ヘッダーの配列では先頭要素を参照する。
+        while isinstance(value, list) and value:
+            value = value[0]
+        if (not isinstance(value, str) or not re.fullmatch(MODEL_ID_PATTERN, value)
+                or self.model not in (None, value)):
+            self.model_conflict = True
+        self.model = None if self.model_conflict else value
+
     def _event(self, event):
+        response = event.get("response")
+        nested = response.get("headers") if isinstance(response, dict) else None
+        for headers in (nested, event.get("headers")):
+            if isinstance(headers, dict):
+                for name, value in headers.items():
+                    if name.lower() in RESPONSE_MODEL_HEADERS:
+                        self.observe_model(value)
         kind = event.get("type")
         if kind == "response.output_item.done":
             self._tool(event.get("item"))
         elif kind in ("response.completed", "response.incomplete"):
-            response = event.get("response")
             if not isinstance(response, dict):
                 self.close()
                 return
@@ -706,10 +730,10 @@ def _validate_messages(request, model):
         raise ValueError("invalid Messages content")
 
 
-def _unique_request_object(pairs):
+def _unique_json_object(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError("duplicate Messages field")
+        raise ValueError("duplicate JSON field")
     return result
 
 
@@ -742,7 +766,7 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
             body += reader.read(size - len(body))
     if len(body) != size:
         raise ValueError("incomplete Messages body")
-    request = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_request_object,
+    request = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object,
                          parse_constant=_reject_json_constant)
     _validate_messages(request, model)
     # CLI が生成した本文を保ち、レスポンスは圧縮なしで取得する。
@@ -807,6 +831,57 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
     return handle
 
 
+def _responses_frames(response):
+    """Yield complete, bounded SSE frames, accepting LF, CRLF and CR."""
+    pending = bytearray()
+    trailing_cr = False
+    scan_from = 0
+    while chunk := response.read1(CHUNK_SIZE):
+        if trailing_cr and chunk.startswith(b"\n"):
+            chunk = chunk[1:]
+        trailing_cr = chunk.endswith(b"\r")
+        pending.extend(chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+        while (end := pending.find(b"\n\n", scan_from)) != -1:
+            if end > MAX_PAYLOAD_BYTES:
+                raise ValueError("Responses SSE frame too large")
+            yield bytes(pending[:end + 2])
+            del pending[:end + 2]
+            scan_from = 0
+        if len(pending) > MAX_PAYLOAD_BYTES:
+            raise ValueError("Responses SSE frame too large")
+        scan_from = max(0, len(pending) - 1)
+
+
+def _relay_responses(response, client, metrics):
+    failure_types = ("response.failed", "error")
+    for frame in _responses_frames(response):
+        frame = frame.removeprefix(b"\xef\xbb\xbf")
+        fields = [line.partition(b":") for line in frame.split(b"\n")]
+        names = [value.removeprefix(b" ") for field, _, value in fields if field == b"event"]
+        if any(name in (b"response.failed", b"error") for name in names):
+            client.sendall(RESPONSES_FAILURE)
+            return
+        data = b"\n".join(value.removeprefix(b" ") for field, _, value in fields if field == b"data")
+        if not data:
+            if frame.startswith(b":"):
+                client.sendall(b": keepalive\n\n")
+            continue
+        if data == b"[DONE]":
+            return
+        try:
+            event = json.loads(data, object_pairs_hook=_unique_json_object)
+        except (ValueError, RecursionError):
+            event = None
+        if not isinstance(event, dict) or event.get("type") in failure_types:
+            client.sendall(RESPONSES_FAILURE)
+            return
+        if not metrics.finished:
+            metrics._event(event)
+        client.sendall(frame)
+        if event.get("type") in ("response.completed", "response.incomplete"):
+            return
+
+
 def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes, *,
                        reasoning_effort, budget=None):
     if budget is None:
@@ -855,13 +930,12 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
                 _write_log("responses upstream status %d\n" % status)
                 return
             models = response.headers.get_all("OpenAI-Model", ())
-            metrics.model = models[0] if len(models) == 1 else None
+            if models:
+                metrics.observe_model(models[0] if len(models) == 1 else None)
             streaming = True
             client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
-            while chunk := response.read1(CHUNK_SIZE):
-                metrics.feed(chunk)
-                client.sendall(chunk)
-        except (OSError, http.client.HTTPException):
+            _relay_responses(response, client, metrics)
+        except (OSError, http.client.HTTPException, ValueError):
             if not sending:
                 metrics.record_no_generation("not_sent")
             if streaming:

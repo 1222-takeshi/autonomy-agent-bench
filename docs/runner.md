@@ -27,7 +27,7 @@
    - bundle・採点テスト・catalog の hash を実行前と比べる。改変されていれば `invalid_submission` とする。
 5. 採点用の `grading/` を bundle から改めて展開し、許可された変更だけを適用して `bench.verify` に渡す。
    agent が `build/` などの無視されるディレクトリに置いたものは採点に入らない。
-6. `run.json` を最後に書く。`run.json` のない run ディレクトリは未完了として扱う。
+6. 確定したマニフェストの SHA-256 を `run.json.sha256` に保存し、最後に `run.json` を公開する。`run.json` のない run ディレクトリは未完了として扱う。
 
 ## コマンド
 
@@ -83,7 +83,7 @@ agent 定義の例:
   workspace/   agent が作業したコピー
   grading/     bundle + 許可された変更（採点に使ったもの）
   agent.stdout  agent.stderr  usage.json
-  changes.patch  verify.json  run.json
+  changes.patch  verify.json  run.json  run.json.sha256
   prompt.md  sandbox.json  sandbox/   隔離ランチャーを使った場合
 ```
 
@@ -91,12 +91,12 @@ agent 定義の例:
 
 - ケース・catalog・bundle・採点テストの hash。
 - image、予算、agent の名前・argv・`info`。
-- 隔離実行では `agent.sandbox` にクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、実行引数・上限（採点 timeout と候補終了の猶予を含む）、ファイルの SHA-256 を記録する。元の launcher・adapter・egress・Dockerfile は `sandbox/` に保存する。
+- 隔離実行では、資格情報パスを伏せた実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
 - 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 採点の要約と `verify.json` の hash。
 - 時刻、Python の版。
 
-argv にはローカルのパスが入りうるため、`run.json` をそのまま公開しない。
+run ディレクトリで `sha256sum -c run.json.sha256` を実行すると、マニフェストを照合できる。argv にローカルのパスが含まれる場合があるため、`run.json` は非公開で保管する。
 
 ## 集計
 

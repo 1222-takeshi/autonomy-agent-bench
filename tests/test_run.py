@@ -375,20 +375,50 @@ class CliOutcomes(RunnerCase):
                 [str(Path(run.sandbox_launcher.__file__).resolve())])):
             with self.subTest(invocation=invocation):
                 agent.write_text(json.dumps({"name": "sandbox",
-                                             "argv": [sys.executable, *invocation, "--client", "codex"]}))
+                                             "argv": [sys.executable, *invocation, "--client", "codex",
+                                                      "--key-file=fixture-credential-path"]}))
                 result = {"started": True, "timed_out": False, "exit_code": 2}
                 with mock.patch.object(run, "run_agent", return_value=result) as launch, \
                         mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True):
                     self.assertEqual(self.cli(agent=agent, run_id=f"no-evidence-{index}"), 3)
                 argv, cwd, env, *_ = launch.call_args.args
-                sandbox_script = Path(run.sandbox_launcher.__file__).resolve()
-                self.assertEqual(argv, [sys.executable, "-Esu", str(sandbox_script), "--client", "codex"])
-                self.assertEqual(cwd, sandbox_script.parent.parent)
+                sandbox_script = self.run_dir / "sandbox/bench/sandbox.py"
+                self.assertEqual(argv, [sys.executable, "-Esu", str(sandbox_script), "--client", "codex",
+                                        "--key-file=fixture-credential-path"])
+                original = Path(run.sandbox_launcher.__file__).resolve().parent
+                self.assertEqual(cwd, original.parent)
+                for filename in ("sandbox.py", "codex.py", "egress.py"):
+                    self.assertEqual((sandbox_script.parent / filename).read_bytes(),
+                                     (original / filename).read_bytes())
                 self.assertEqual(Path(env["BENCH_WORKSPACE"]), self.run_dir / "workspace")
                 record = self.record()
                 self.assertEqual(record["status_reason"], "agent_start_failed")
+                self.assertEqual(record["agent"]["launcher_argv"],
+                                 [*argv[:-1], "--key-file=<credential>"])
+                self.assertNotIn("fixture-credential-path", json.dumps(record))
                 self.assertFalse(record["graded"])
                 self.assertFalse(self.verify_called())
+
+    def test_saved_launcher_and_adapter_execute_after_checkout_changes(self):
+        repo = self.tmp / "checkout"
+        source = Path(run.sandbox_launcher.__file__).resolve()
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+            dest = repo / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source.parent.parent / filename, dest)
+        work = self.tmp / "attempt" / "workspace"
+        work.mkdir(parents=True)
+        with mock.patch.object(run.sandbox_launcher, "__file__", str(repo / "bench/sandbox.py")):
+            argv, cwd, is_sandbox = run._agent_command(
+                ["python3", "-m", "bench.sandbox", "--help"], work)
+        self.assertTrue(is_sandbox)
+        for filename in ("sandbox.py", "codex.py", "egress.py"):
+            (repo / "bench" / filename).write_text('raise RuntimeError("changed checkout")\n')
+        result = run.subprocess.run(argv, cwd=cwd, env={"PYTHONPATH": str(repo / "bench")},
+                                    capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Isolate a model run", result.stdout)
 
     def test_sandbox_requires_evidence_from_this_attempt(self):
         agent = self.tmp / "sandbox.json"
@@ -486,6 +516,8 @@ class CliOutcomes(RunnerCase):
         text = (self.run_dir / "run.json").read_text()
         record = json.loads(text)
         self.assertEqual(set(record), set(RUN_KEYS))
+        checksum = (self.run_dir / "run.json.sha256").read_text()
+        self.assertEqual(checksum, sha(self.run_dir / "run.json") + "  run.json\n")
         self.assertEqual((record["schema_version"], record["run_id"], record["case_id"]), (1, "r1", "ALG-001"))
         self.assertEqual((record["status"], record["status_reason"], record["graded"]), ("pass", "graded", True))
         self.assertIsNone(record["rerun_of"])

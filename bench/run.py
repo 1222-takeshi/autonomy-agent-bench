@@ -359,14 +359,21 @@ def _preconditions(args):
     }
 
 
-def _write_manifest(path, manifest):
-    """Write ``manifest`` atomically: a temp file, then ``os.replace``."""
-    text = json.dumps(manifest, indent=2)
-    tmp = path.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
+def _write_synced(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def _write_manifest(path, manifest):
+    """Publish the checksum before the final manifest marks the run complete."""
+    tmp = path.with_suffix(".tmp")
+    _write_synced(tmp, json.dumps(manifest, indent=2))
+    checksum = path.with_name(path.name + ".sha256")
+    checksum_tmp = checksum.with_name(checksum.name + ".tmp")
+    _write_synced(checksum_tmp, f"{workspace.sha256_file(tmp)}  {path.name}\n")
+    os.replace(checksum_tmp, checksum)
     os.replace(tmp, path)
 
 
@@ -395,6 +402,8 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
     agent_record = {"name": agent["name"], "argv": _redact_agent_argv(agent["argv"]),
                     "info": agent.get("info", {}),
                     "env_keys": sorted(agent.get("env", {}).keys())}
+    if "launcher_argv" in ctx:
+        agent_record["launcher_argv"] = _redact_agent_argv(ctx["launcher_argv"])
     if ctx.get("sandbox") is not None:
         agent_record["sandbox"] = ctx["sandbox"]
     return {
@@ -509,9 +518,12 @@ def _agent_command(argv, workspace_dir):
     launcher_args = _sandbox_args(argv)
     if launcher_args is None:
         return argv, workspace_dir, False
-    # 作業ツリー内のランチャーを固定し、bundle と環境変数を Python の探索から外す。
-    launcher = Path(sandbox_launcher.__file__).resolve()
-    return [sys.executable, "-Esu", str(launcher), *launcher_args], launcher.parent.parent, True
+    # 保存版から起動し、bundle と環境変数を Python の探索から外す。
+    run_dir = workspace_dir.parent
+    launcher = sandbox_launcher.saved_launcher(run_dir)
+    sandbox_launcher._snapshot_sources(run_dir)
+    repo = Path(sandbox_launcher.__file__).resolve().parent.parent
+    return [sys.executable, "-Esu", str(launcher), *launcher_args], repo, True
 
 
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
@@ -540,6 +552,8 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_TOOL_CALLS": str(limits["tool_calls"]),
     }
     argv, cwd, is_sandbox = _agent_command(agent["argv"], workspace_dir)
+    if is_sandbox:
+        ctx["launcher_argv"] = argv
     sandbox_id = uuid.uuid4().hex
     bench_vars["BENCH_SANDBOX_ID"] = sandbox_id
     env = agent_env(agent, bench_vars, os.environ)

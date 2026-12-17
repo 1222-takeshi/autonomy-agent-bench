@@ -373,7 +373,10 @@ class ResponsesEgressTest(unittest.TestCase):
                 reply = upstream.getresponse.return_value
                 reply.status = 200
                 reply.headers.get_content_type.return_value = "text/event-stream"
-                reply.read1.side_effect = [b"data: first\n\n", b"", b"data: second\n\n", b""]
+                reply.read1.side_effect = [
+                    b'data: {"type":"response.output_text.delta","delta":"first"}\n\n', b"",
+                    b'data: {"type":"response.output_text.delta","delta":"second"}\n\n', b"",
+                ]
                 for client, token in zip(clients, ("mock-first", "mock-second", "mock-third")):
                     replacement.write_text(token)
                     replacement.chmod(0o600)
@@ -389,7 +392,7 @@ class ResponsesEgressTest(unittest.TestCase):
                 payload = json.loads(call.kwargs["body"])
                 self.assertIs(payload["store"], False)
                 self.assertEqual(payload["reasoning"], {"effort": "xhigh", "summary": "auto"})
-            self.assertIn(b"data: second", clients[1].sendall.call_args.args[0])
+            self.assertIn(b'"delta":"second"', clients[1].sendall.call_args.args[0])
             self.assertIn(b"429", clients[2].sendall.call_args.args[0])
 
     def test_rejects_replaced_credential_before_connecting(self):
@@ -472,26 +475,70 @@ class ResponsesEgressTest(unittest.TestCase):
         connect.assert_not_called()
         self.assertEqual(budget.close(), 0)
 
-    def test_codex_records_only_an_unambiguous_upstream_model_header(self):
-        event = {"type": "response.completed", "response": {"model": "model", "usage": {
-            "input_tokens": 20, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 0},
-        }}}
-        for headers, expected in ((["served-model"], "served-model"), ([], "-"),
-                                  (["served-model", "other-model"], "-"), (["invalid model"], "-")):
-            with self.subTest(headers=headers), \
-                    patch.object(egress, "read_key", return_value="mock-bearer"), \
-                    patch.object(egress.http.client, "HTTPSConnection") as connect, \
-                    patch.object(egress, "_write_log") as log:
-                handler = egress._responses_handler(
-                    "model", "unused", 1, 10, 65536, reasoning_effort="xhigh")
-                reply = connect.return_value.getresponse.return_value
-                reply.status = 200
-                reply.headers.get_content_type.return_value = "text/event-stream"
-                reply.headers.get_all.return_value = headers
-                reply.read1.side_effect = [b"data: " + json.dumps(event).encode() + b"\n\n", b""]
-                handler(self.client())
-                reply.headers.get_all.assert_called_once_with("OpenAI-Model", ())
-                self.assertEqual(log.call_args, call(f"responses metrics 0 0 5 20 {expected}\n"))
+    def test_codex_reconciles_http_and_sse_model_evidence(self):
+        for headers, sse_models, expected in (
+            (["served-model"], [], "served-model"),
+            ([], [{"OpenAI-Model": "served-model"}], "served-model"),
+            (["served-model"], [{"X-OpenAI-Model": ["served-model"]}], "served-model"),
+            ([], [{"openai-model": "served-model"}, {"openai-model": "other-model"}], "-"),
+            (["served-model"], [{"openai-model": "other-model"}], "-"),
+            (["served-model", "other-model"], [{"openai-model": "served-model"}], "-"),
+            (["invalid model"], [], "-"),
+            (["served-model"], [{"openai-model": "invalid model"}], "-"),
+            ([], [], "-"),
+        ):
+            with self.subTest(headers=headers, sse_models=sse_models):
+                start = [{"type": "response.created", "response": {"headers": h}} for h in sse_models[:-1]]
+                completed = {"type": "response.completed", "response": {"model": "model", "usage": {
+                    "input_tokens": 20, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 0},
+                }}}
+                if sse_models:
+                    completed["response"]["headers"] = sse_models[-1]
+                wire = b"".join(b"data: " + json.dumps(event).encode() + b"\n\n"
+                                for event in [*start, completed])
+                output, logs = self.relay_responses([wire[:19], wire[19:]], headers)
+                self.assertTrue(output.endswith(wire))
+                self.assertEqual(logs[-1], call(f"responses metrics 0 0 5 20 {expected}\n"))
+
+    def relay_responses(self, chunks, headers=()):
+        client = self.client()
+        with patch.object(egress, "read_key", return_value="mock-bearer"), \
+                patch.object(egress.http.client, "HTTPSConnection") as connect, \
+                patch.object(egress, "_write_log") as log:
+            handler = egress._responses_handler(
+                "model", "unused", 1, 10, 65536, reasoning_effort="xhigh")
+            reply = connect.return_value.getresponse.return_value
+            reply.status = 200
+            reply.headers.get_content_type.return_value = "text/event-stream"
+            reply.headers.get_all.return_value = headers
+            reply.read1.side_effect = [*chunks, b""]
+            handler(client)
+            reply.headers.get_all.assert_called_once_with("OpenAI-Model", ())
+        return b"".join(entry.args[0] for entry in client.sendall.call_args_list), log.call_args_list
+
+    def test_upstream_sse_failure_is_replaced_before_any_bytes_reach_candidate(self):
+        good = b'data: {"type":"response.output_text.delta","delta":"visible"}\n\n'
+        tail = b'data: {"type":"response.completed","response":{"usage":{}}}\n\n'
+        for bad in (
+            b'event: response.failed\r\ndata: {"type":"response.failed",\r\n'
+            b'data: "response":{"error":{"code":"usage_limit_reached","message":"private plan detail"}}}\r\n\r\n',
+            b'data: {"type":"error","error":{"message":"private plan detail"}}\r\r',
+            b'event: response.failed\ndata: private plan detail\n\n',
+        ):
+            with self.subTest(bad=bad):
+                wire = good + bad + tail
+                output, logs = self.relay_responses([bytes([byte]) for byte in wire])
+                body = output.partition(b"\r\n\r\n")[2]
+                self.assertTrue(body.startswith(good))
+                failure = body[len(good):]
+                self.assertNotIn(b"private plan detail", output)
+                self.assertNotIn(b"usage_limit_reached", output)
+                self.assertNotIn(tail, output)
+                document = json.loads(failure.split(b"data: ", 1)[1])
+                self.assertEqual(document, {"type": "response.failed", "response": {
+                    "error": {"code": "upstream_error", "message": "Upstream response failed"},
+                }})
+                self.assertIn(call("responses metrics unavailable 0\n"), logs)
 
     def test_claude_usage_with_unexpected_iterations_is_incomplete(self):
         usage = {"input_tokens": 10, "output_tokens": 5, "iterations": [
