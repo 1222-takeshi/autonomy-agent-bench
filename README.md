@@ -10,8 +10,8 @@ Each table includes only reproducible configurations with complete grading and r
 
 | Model | Run setup | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Source |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Claude Haiku 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
-| Claude Sonnet 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
+| Claude Haiku 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
+| Claude Sonnet 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
 
 [haiku-oct]: docs/run-records.md#haiku-oct
 [sonnet-oct]: docs/run-records.md#sonnet-oct
@@ -62,7 +62,7 @@ The last command passes because all cases are ready. Passing `--require-ready` d
 Each case was promoted to ready after its pinned source, environment, isolated execution, reference fix, incorrect fix, and regression checks were prepared.
 Candidate bundles, scoring tests, reference fixes, and verification records are kept outside the repository. The catalog records only SHA256 hashes for them.
 The scoring image for ALG-001 is built from the Dockerfile in `cases/env/ros-humble-cpp/`. The other cases use the Dockerfile in `cases/env/<lowercase-case-id>/`. None of the images contains the package to be edited. Builds are not bit-for-bit reproducible because apt versions are unpinned. The tar archive for the image ID pinned in the catalog is authoritative.
-Live models run in sandbox containers.
+The standard runner launches live model agents in sandbox containers.
 
 ## Data and sources
 

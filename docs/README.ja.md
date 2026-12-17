@@ -11,8 +11,8 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 | Model | Run setup | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Source |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Claude Haiku 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
-| Claude Sonnet 5.5 | Claude Code 2.1.293 (host) | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
+| Claude Haiku 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][haiku-oct] |
+| Claude Sonnet 5.5 | Claude Code 2.1.293 on host, shell in case container | 2026-10-21 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [Record][sonnet-oct] |
 
 [haiku-oct]: run-records.md#haiku-oct
 [sonnet-oct]: run-records.md#sonnet-oct
@@ -64,7 +64,7 @@ python3 -m bench.catalog cases/catalog.json --require-ready
 各ケースは、固定source・環境・隔離実行・参照修正・誤修正・回帰を用意してからreadyへ進めた。
 候補bundle・採点用テスト・参照修正・検証記録はrepo外に保管し、catalogにはSHA256だけを記録する。
 採点imageは、ALG-001が `cases/env/ros-humble-cpp/`、ほかのケースが `cases/env/<ケースID小文字>/` のDockerfileから作る。どのimageにも、編集対象のパッケージは入れない。build は apt の版を固定しないため bit 単位では再現しない。catalog が固定する image ID の tar を正本とする。
-実モデルはsandboxのcontainerで動かす。
+標準runnerでは実モデルのエージェントをsandboxのcontainerで起動する。
 
 ## データと出典
 
