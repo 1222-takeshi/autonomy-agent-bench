@@ -32,7 +32,7 @@ TEARDOWN = [["docker", "rm", "-f", "aab-egress-r1"], ["docker", "rm", "-f", "aab
             ["docker", "network", "rm", "aab-net-r1"]]
 EMPTY = {"output_tokens": None, "input_tokens": None, "cache_read_input_tokens": None, "tool_calls": 0, "num_turns": None,
          "result_subtype": None, "is_error": None, "transcript_lines": 0}
-NO_USAGE = dict(EMPTY, tool_calls=None, egress_responses=[], schema_version=2,
+NO_USAGE = dict(EMPTY, tool_calls=None, egress_responses=[], schema_version=sandbox.SCHEMA_VERSION,
                 source="transcript+egress", client="claude-code")
 SPAWN_FAILURES = (OSError("docker is not installed"), FileNotFoundError(2, "No such file", "docker"),
                   subprocess.TimeoutExpired(["docker"], 120))

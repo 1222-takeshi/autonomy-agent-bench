@@ -70,7 +70,7 @@ agent 定義の例:
 | 編集範囲の外の変更、リンク、特殊ファイル | `invalid_submission` | `edit_outside_editable_paths` |
 | 制限時間の超過 | `task_fail` | `wall_budget_exceeded` |
 | 出力 tokens・tool 回数の超過 | `task_fail` | `budget_exceeded:<項目>` |
-| 隔離実行で出力 tokens またはツール回数が欠け、予算を判定できない | `infra_error` | `budget_metrics_missing` |
+| 隔離実行で生成完了を確認できないか、出力 tokens またはツール回数が欠ける | `infra_error` | `budget_metrics_missing` |
 | 採点結果がある | 採点結果の状態 | `graded` |
 | 採点記録が読めない | `infra_error` | `verify_record_invalid` |
 

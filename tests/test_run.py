@@ -47,7 +47,7 @@ elif mode.startswith("sandbox_"):
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
         tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
         usage = {"client": "codex", "cache_read_input_tokens": 17,
-                 "schema_version": 1 if mode == "sandbox_old_metrics" else 2,
+                 "schema_version": 2 if mode == "sandbox_old_metrics" else 3,
                  "output_tokens": 5, "tool_calls": tool_calls,
                  "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
         if tool_calls is None:
@@ -393,7 +393,8 @@ class CliOutcomes(RunnerCase):
                 "sandbox_cleanup_verified": True, "client": "codex",
             }))
             Path(env["BENCH_USAGE_FILE"]).write_text(json.dumps({
-                "schema_version": 2, "source": "transcript+egress", "tool_calls": 1, "output_tokens": 1,
+                "schema_version": run.sandbox_launcher.SCHEMA_VERSION, "source": "transcript+egress",
+                "tool_calls": 1, "output_tokens": 1,
             }))
             return {"started": True, "timed_out": False, "exit_code": 0}
 

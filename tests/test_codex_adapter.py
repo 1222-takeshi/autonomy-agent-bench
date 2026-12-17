@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import ssl
 import tempfile
 import threading
 import unittest
@@ -203,6 +204,34 @@ class CodexAdapterTest(unittest.TestCase):
                     self.assertEqual(saved["cache_read_input_tokens"], expected)
                     self.assertEqual(saved["tool_calls"], 3)
                     self.assertEqual(saved["output_tokens"], 0)
+
+    def test_claude_cache_requires_all_generation_usage_to_match_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "usage.json"
+            for cached, cli_cache, expected in (
+                ([0], 0, 0),
+                ([40, 60], 100, 100),
+                ([40, 60], 40, None),
+                ([100], 0, None),
+                ([None], 0, None),
+                ([100], None, None),
+            ):
+                with self.subTest(cached=cached, cli_cache=cli_cache):
+                    logs = ["messages metrics started", "messages metrics token_count"]
+                    for value in cached:
+                        value = "missing" if value is None else value
+                        logs.extend(("messages metrics started", f"messages metrics 0 {value} 5"))
+                    logs.append(f"egress attempts {len(cached) + 1}")
+                    docker = Mock(return_value=SimpleNamespace(
+                        returncode=0, stdout="", stderr="\n".join(logs)))
+                    records, complete, observed = sandbox._egress_metrics(docker, "egress", "messages")
+                    cli_result = {"type": "result", "usage": {"cache_read_input_tokens": cli_cache}}
+                    sandbox._write_usage(path, [json.dumps(cli_result)], "claude-code", records,
+                                         metrics_complete=complete, observed=observed)
+                    doc = json.loads(path.read_text())
+                    self.assertEqual(doc["cache_read_input_tokens"], expected)
+                    self.assertEqual(doc["output_tokens"], 5 * len(cached))
+                    self.assertEqual(doc["tool_calls"], 0)
 
     def test_missing_egress_output_cannot_fall_back_to_cli_total(self):
         transcript = ['{"type":"turn.completed","usage":{"input_tokens":50,"output_tokens":1}}']
@@ -414,7 +443,7 @@ class ResponsesEgressTest(unittest.TestCase):
             (b"/v1/messages", b"application/json", json.dumps(
                 {"type": "message", "content": blocks, "usage": {"output_tokens": 100}}).encode(),
              "2 missing 100"),
-            (b"/v1/messages/count_tokens", b"application/json", b'{"input_tokens":120}', "0 missing 0"),
+            (b"/v1/messages/count_tokens", b"application/json", b'{"input_tokens":120}', "token_count"),
         ):
             with self.subTest(path=path, content_type=content_type, record=record):
                 client = Mock()
@@ -459,6 +488,45 @@ class ResponsesEgressTest(unittest.TestCase):
                 self.assertEqual(budget.close(), 1)
                 self.assertFalse(budget.admit())
                 connect.assert_called_once()
+
+    def test_retry_recovers_only_when_first_attempt_failed_before_sending(self):
+        body = b'{"type":"message","content":[],"usage":{"cache_read_input_tokens":0,"output_tokens":5}}'
+        reply = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                 b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        for before_send in (True, False):
+            with self.subTest(before_send=before_send):
+                payload = b'{"model":"claude-test","messages":[]}'
+                client = Mock()
+                client.recv.return_value = (b"POST /v1/messages HTTP/1.1\r\nHost: egress\r\n"
+                                            b"Content-Length: %d\r\n\r\n" % len(payload) + payload)
+                failed, successful = MagicMock(), MagicMock()
+                successful.__enter__.return_value.makefile.return_value = io.BytesIO(reply)
+                failed.__enter__.return_value.sendall.side_effect = OSError("interrupted upload")
+                first = ssl.SSLError("TLS handshake failed") if before_send else failed
+                connect = Mock(side_effect=[first, successful])
+                budget = egress._AttemptBudget(2)
+                handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                                   connect, "x-api-key", 443, budget, model="claude-test")
+                with patch.object(egress, "_write_log") as log:
+                    handler(client)
+                    client.sendall.assert_called_once_with(egress.BAD_GATEWAY)
+                    client.sendall.reset_mock()
+                    handler(client)
+                    self.assertTrue(client.sendall.call_args.args[0].endswith(body))
+                    self.assertEqual(budget.close(), 2)
+                    handler(client)
+                    self.assertEqual(client.sendall.call_args.args[0], egress.BUDGET_EXHAUSTED)
+                lines = "".join(entry.args[0] for entry in log.call_args_list) + "egress attempts 2\n"
+                docker = Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=lines))
+                records, complete, _ = sandbox._egress_metrics(docker, "egress", "messages")
+                self.assertEqual(len(records), 2)
+                self.assertEqual(complete, before_send)
+                if before_send:
+                    self.assertEqual(records[0], {
+                        "kind": "not_sent", "tool_calls": 0, "cache_read_input_tokens": None, "output_tokens": 0,
+                    })
+                else:
+                    self.assertTrue(records[0]["incomplete"])
 
     def test_measured_gateway_logs_total_on_shutdown(self):
         def register(signum, handler):
@@ -580,6 +648,27 @@ class ResponsesEgressTest(unittest.TestCase):
                     self.assertEqual(saved["tool_calls_observed"], 4)
                     self.assertEqual(run.budget_exceeded(
                         saved, {"tool_calls": 2, "output_tokens": 20}), ["output_tokens", "tool_calls"])
+
+    def test_responses_connect_failure_records_an_attempt_without_generation(self):
+        budget = egress._AttemptBudget(1)
+        handler = egress._responses_handler("model", "unused", 1, 10, 65536,
+                                            reasoning_effort="xhigh", budget=budget)
+        client = self.client()
+        with patch.object(egress, "read_key", return_value="mock-bearer"), \
+                patch.object(egress.http.client, "HTTPSConnection") as connect, \
+                patch.object(egress, "_write_log") as log:
+            upstream = connect.return_value
+            upstream.connect.side_effect = ssl.SSLError("TLS handshake failed")
+            handler(client)
+            client.sendall.assert_called_once_with(egress.BAD_GATEWAY)
+            upstream.request.assert_not_called()
+            upstream.close.assert_called_once()
+            self.assertEqual(log.call_args_list, [
+                call("responses metrics started\n"),
+                call("responses metrics not_sent\n"),
+                call("responses 18888 REJECT bad_gateway\n"),
+            ])
+        self.assertEqual(budget.close(), 1)
 
     def test_upstream_error_bodies_never_reach_the_candidate(self):
         handler = egress._responses_handler("model", "unused", 1, 10, 65536, reasoning_effort="xhigh")

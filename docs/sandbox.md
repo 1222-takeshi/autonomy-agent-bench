@@ -82,7 +82,7 @@ Claude Code の egress は設定済み endpoint の `POST /v1/messages` と `POS
 
 | 対象 | 設定 |
 |---|---|
-| 通信 | agent は `--internal` と IPv4・IPv6 の `isolated` gateway mode を指定した bridge のみに属する。ホスト側 bridge にアドレスを割り当てず、出口は `egress:18888` に限定する。接続先は `--endpoint` の 1 か所に固定する。Docker Engine 28 以降が必要。内部分離とゲートウェイアドレスの未割り当てを確認できなければ起動を中止する。[Docker gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes) |
+| 通信 | agent は `--internal` と IPv4・IPv6 の `isolated` gateway mode を指定した bridge のみに属する。ホスト側 bridge にアドレスを割り当てず、出口は `egress:18888` に限定する。egress は全経路で内部 bridge のアドレスにのみ待ち受ける。接続先は `--endpoint` の 1 か所に固定する。Docker Engine 28 以降が必要。内部分離とゲートウェイアドレスの未割り当てを確認できなければ起動を中止する。[Docker gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes) |
 | key | 本物の key は egress の container だけが読み取り専用で持つ。agent はダミーの key を送り、egress が差し替える。ログにも agent にも key は出ない |
 | 中継の制限 | origin-form の HTTP/1.x だけを通す。1 接続 1 リクエストで、`TRACE`・`CONNECT` などは拒否する。同時接続は共通のリクエスト予算を適用する経路では 4 まで。従来の Claude Code 経路は 64 まで |
 | ファイル | agent に mount するのは workspace（`/work`）と、読み取り専用のプロンプトだけ。host のホーム、非公開の cache、他の run は見えない。Docker CLI が設定からコンテナへ自動注入するプロキシ環境変数は空に固定 |
@@ -100,12 +100,12 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json`（スキーマ 2）は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と egress の計測ログから host 側で作る。
+`usage.json`（スキーマ 3）は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と egress の計測ログから host 側で作る。
 container の中のファイルからは書き換えられない。
-- Claude Code のキャッシュ読取数には最後の `result.usage.cache_read_input_tokens` を転記する。ツール回数には Messages の `tool_use`、`server_tool_use`、`mcp_tool_use` を ID ごとに数える。
+- Claude Code のキャッシュ読取数は最後の `result.usage.cache_read_input_tokens` と全生成リクエストの egress 合計が一致した場合に記録する。欠損や不一致は `null` とする。ツール回数には Messages の `tool_use`、`server_tool_use`、`mcp_tool_use` を ID ごとに数える。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
 - Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
-- egress はレスポンスごとにツール回数・キャッシュ読取数・出力トークン数を記録する。両クライアントの出力・ツール予算には、候補が egress へ直接送ったリクエストも含め、すべての上流試行を集計する。停止時に egress が出力する総試行数と照合し、Docker ログの保持上限などで記録が欠けた場合は予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
+- egress はレスポンスごとにツール回数・キャッシュ読取数・出力トークン数を記録する。両クライアントの出力・ツール予算には、候補が egress へ直接送ったリクエストも含め、すべての上流試行を集計する。トークン数照会と送信前の接続失敗は上流試行数に含め、出力とツール呼び出しは 0 として記録する。停止時に egress が出力する総試行数と照合し、生成の完了が一度も確認できない場合や、送信開始後の中断・ログ欠損で使用量を確定できない場合は、該当する予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
 - 両クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
 
 ## 残る限界

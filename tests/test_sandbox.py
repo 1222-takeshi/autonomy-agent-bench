@@ -63,7 +63,7 @@ def result(**changes):
 
 class PureFunctionTests(unittest.TestCase):
     def test_constants(self):
-        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (2, 18888))
+        self.assertEqual((sandbox.SCHEMA_VERSION, sandbox.EGRESS_PORT), (3, 18888))
         self.assertEqual((sandbox.DUMMY_KEY, sandbox.AGENT_TOOLS), (DUMMY_KEY, TOOLS))
         self.assertEqual(tuple(sandbox.DENIED_TOOLS), ("WebFetch", "WebSearch"))
         self.assertTrue(issubclass(sandbox.UsageError, Exception))
@@ -133,7 +133,7 @@ class PureFunctionTests(unittest.TestCase):
             "--security-opt", "no-new-privileges", "--read-only", "--pids-limit", "64", "--memory", "256m",
             "--mount", "type=bind,source=/opt/bench/egress.py,target=/opt/egress.py,readonly",
             "--mount", "type=bind,source=/run/keys/token,target=/run/egress/key,readonly",
-            "egress:img", "python3", "/opt/egress.py", "--bind", "0.0.0.0",
+            "egress:img", "python3", "/opt/egress.py", "--bind", "egress",
             "--http", "18888=192.0.2.10:18888", "--key-file", "/run/egress/key", "--auth-style", "both",
             "--anthropic-model", "m-1"])
 
@@ -141,7 +141,7 @@ class PureFunctionTests(unittest.TestCase):
         argv = sandbox.egress_argv(NAMES, "egress:img", "/opt/bench/egress.py", "/run/keys/token",
                                    HTTPS_UPSTREAM, "x-api-key", model="m-1")
         self.assertEqual(argv[argv.index("python3"):], [
-            "python3", "/opt/egress.py", "--bind", "0.0.0.0", "--https", "18888=api.anthropic.com:443",
+            "python3", "/opt/egress.py", "--bind", "egress", "--https", "18888=api.anthropic.com:443",
             "--key-file", "/run/egress/key", "--auth-style", "x-api-key", "--anthropic-model", "m-1"])
         self.assertNotIn("--http", argv)
         self.assertNotIn("--ca-file", argv)
@@ -583,17 +583,30 @@ class RunSandboxTests(RunSandboxCase):
         self.assertEqual(self.run_it(lines), 0)
         self.assertEqual(self.usage_doc(), {
             "output_tokens": 70, "input_tokens": 100, "cache_read_input_tokens": None, "tool_calls": 1, "num_turns": 3, "result_subtype": "success",
-            "is_error": False, "transcript_lines": 3, "schema_version": 2, "source": "transcript+egress",
+            "is_error": False, "transcript_lines": 3, "schema_version": sandbox.SCHEMA_VERSION, "source": "transcript+egress",
             "egress_responses": [{"tool_calls": 1, "cache_read_input_tokens": 0, "output_tokens": 70}],
             "client": "claude-code"})
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
+
+    def test_token_count_without_generation_cannot_provide_gradable_usage(self):
+        self.logs = ["ready 18888\n", "messages metrics started\nmessages metrics token_count\n"
+                     "egress attempts 1\n"]
+        line = '{"type":"result","is_error":true,"usage":{"cache_read_input_tokens":0}}'
+        self.assertEqual(self.run_it([line], code=1), 1)
+        usage = self.usage_doc()
+        self.assertTrue(usage["is_error"])
+        self.assertEqual(usage["egress_responses"], [
+            {"kind": "token_count", "tool_calls": 0, "cache_read_input_tokens": None, "output_tokens": 0},
+        ])
+        for key in ("tool_calls", "output_tokens", "cache_read_input_tokens"):
+            self.assertIsNone(usage[key])
 
     def test_agent_failure_returns_its_exit_code_and_still_writes_usage(self):
         self.assertEqual(self.run_it([assistant(TOOL), "boom\n"], code=7), 7)
         self.assert_torn_down()
         doc = self.usage_doc()
         self.assertEqual((doc["tool_calls"], doc["transcript_lines"], doc["output_tokens"]), (None, 1, None))
-        self.assertEqual((doc["schema_version"], doc["source"], doc["client"]), (2, "transcript+egress", "claude-code"))
+        self.assertEqual((doc["schema_version"], doc["source"], doc["client"]), (sandbox.SCHEMA_VERSION, "transcript+egress", "claude-code"))
         self.assertEqual(sorted(os.listdir(self.usage.parent)), ["prompt.md", "usage.json"])
 
     def test_setup_failures_return_3_without_starting_the_agent(self):

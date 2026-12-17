@@ -23,7 +23,7 @@ else:
     from egress import CLAUDE_TOOLS
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 RULES_VERSION = 1
 EGRESS_PORT = 18888
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
@@ -193,7 +193,7 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         "--mount", "type=bind,source=%s,target=/opt/egress.py,readonly" % egress_src,
         "--mount", key_mount,
         egress_image, "python3", "/opt/egress.py",
-        "--bind", "egress" if request_limit is not None else "0.0.0.0",
+        "--bind", "egress",
         route_flag, "%d=%s:%d" % (EGRESS_PORT, host, port),
         "--key-file", key_target,
         "--auth-style", auth_style, *extra,
@@ -654,7 +654,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
 
 
 def _egress_metrics(docker, name, prefix):
-    """Collect numeric records and check that every upstream attempt completed."""
+    """Collect usage and check that every upstream attempt is accounted for."""
     try:
         result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
@@ -679,6 +679,10 @@ def _egress_metrics(docker, name, prefix):
                             "output_tokens": None if match[4] == "missing" else int(match[4])})
             if match[1]:
                 metrics[-1]["incomplete"] = True
+        no_generation = re.fullmatch(prefix + r" metrics (not_sent|token_count)", line)
+        if no_generation and (no_generation[1] == "not_sent" or prefix == "messages"):
+            metrics.append({"kind": no_generation[1], "tool_calls": 0,
+                            "cache_read_input_tokens": None, "output_tokens": 0})
         partial = re.fullmatch(prefix + r" metrics unavailable ([0-9]{1,12})", line)
         if partial:
             metrics.append({"tool_calls": int(partial[1]), "cache_read_input_tokens": None, "output_tokens": None,
@@ -696,7 +700,10 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
     """Atomically write the usage document: ``parse_transcript`` plus metadata."""
     doc = parse_transcript(transcript, client)
     doc["egress_responses"] = metrics
-    outputs = [item.get("output_tokens") for item in metrics]
+    # 採点には生成の完了が必要。トークン数照会と送信前の失敗は試行数だけに含める。
+    generations = [item for item in metrics if "kind" not in item]
+    metrics_complete = metrics_complete and bool(generations)
+    outputs = [item.get("output_tokens") for item in generations]
     measured = [count for count in outputs if type(count) is int and count >= 0]
     doc["output_tokens"] = None
     if metrics_complete and measured and len(measured) == len(outputs):
@@ -706,12 +713,11 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
     doc["tool_calls"] = None
     if metrics_complete:
         doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
-    elif observed or metrics:
+    elif observed or generations:
         doc["tool_calls_observed"] = observed
-    if client == "codex":
-        cached = [item["cache_read_input_tokens"] for item in metrics]
-        if not metrics_complete or not cached or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
-            doc["cache_read_input_tokens"] = None
+    cached = [item["cache_read_input_tokens"] for item in generations]
+    if not metrics_complete or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
+        doc["cache_read_input_tokens"] = None
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript+egress"
     doc["client"] = client

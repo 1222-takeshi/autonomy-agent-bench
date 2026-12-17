@@ -537,6 +537,10 @@ class _StreamMetrics:
             _token_count(cached), _token_count(output)))
         self.finished = True
 
+    def record_no_generation(self, reason):
+        _write_log(f"{self.prefix} metrics {reason}\n")
+        self.finished = True
+
     def _call(self, call_id):
         if not isinstance(call_id, str) or not call_id:
             self.close()
@@ -640,16 +644,16 @@ class _MessagesMetrics(_StreamMetrics):
             return
         if count_tokens:
             if _token_count(doc.get("input_tokens")) != "missing":
-                self._record(None, 0)
+                self.record_no_generation("token_count")
             return
         if doc.get("type") != "message" or not isinstance(doc.get("content"), list):
             return
-        self._usage(doc.get("usage"))
+        usage_valid = self._usage(doc.get("usage"))
         for block in doc["content"]:
             self._tool(block)
             if self.finished:
                 return
-        self._record(self.cached, self.output)
+        self._record(self.cached, self.output, partial=not usage_valid)
 
     def close(self):
         if not self.finished:
@@ -745,9 +749,11 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
         _write_log("messages metrics started\n")
         metrics = _MessagesMetrics()
         streaming = False
+        sending = False
         try:
             with connect(upstream, CONNECT_TIMEOUT) as sock:
                 sock.settimeout(idle_timeout)
+                sending = True
                 sock.sendall(request)
                 with http.client.HTTPResponse(sock) as response:
                     response.begin()
@@ -774,6 +780,8 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
                     else:
                         raise ValueError("unsupported Messages response type")
         except (OSError, http.client.HTTPException, ValueError, RecursionError):
+            if not sending:
+                metrics.record_no_generation("not_sent")
             if not streaming:
                 _respond(client, BAD_GATEWAY)
         finally:
@@ -817,9 +825,11 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
         metrics = _ResponsesMetrics()
         _write_log("responses metrics started\n")
         streaming = False
+        sending = False
         try:
             upstream.connect()
             upstream.sock.settimeout(idle_timeout)
+            sending = True
             upstream.request("POST", RESPONSES_PATH, body=body, headers=headers)
             response = upstream.getresponse()
             if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
@@ -833,6 +843,8 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
                 metrics.feed(chunk)
                 client.sendall(chunk)
         except (OSError, http.client.HTTPException):
+            if not sending:
+                metrics.record_no_generation("not_sent")
             if streaming:
                 _log_reject(client, "responses", "stream_interrupted")
             else:
