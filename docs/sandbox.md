@@ -136,7 +136,7 @@ OpenCode 2.5.1 を含む候補イメージを指定し、保存ランチャー�
 に合わせ、`update: "disable"` と `permissions` の順序付き rule 配列を生成する。
 最後に一致する権限が適用されるため、全拒否の後に shell/read/edit/glob/grep/todowrite と
 一時ディレクトリへのアクセスを許可する。Web取得・検索、MCP、subagent、未知のツールは拒否する。
-`policies` でも provider とツールの許可リストを固定する。`autoupdate`、`permission`、
+`policies` は v2.5.1 実機で deny-overrides により `bench/*` を遮断するため使用せず、権限と内部ネットワーク隔離・egress 検査で制御し、`plugins: ["-opencode.tools"]` で組み込み `opencode.tools` プラグイン（`opencode_worktree_remove` など）を無効化する。`autoupdate`、`permission`、
 `enabled_providers` は使用しない。
 
 main と同じ共有リクエスト上限・内部ネットワーク・保存ソース・撤去確認を使用する。

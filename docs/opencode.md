@@ -47,7 +47,7 @@ Dockerfile は `@opencode/cli@2.5.1` を版指定する。実ビルドは未検�
 
 ## 固定版の設定と起動
 
-adapter が `OPENCODE_CONFIG_CONTENT` に生成する設定は、`providers.bench` の `package: @opencode/ai/providers/openai-compatible`、`settings.baseURL`、ダミーの `settings.apiKey`、`models` を使う。`update: disable`、`share: disabled`、空の `mcp.servers`、`automations: false`、`warming: false` を設定する。`policies` で bench provider とローカルツールだけを許可し、`permissions` は `action`・`resource`・`effect` のルール配列で、既定拒否から shell・read・edit・glob・grep・todowrite と `/tmp/*` の外部ディレクトリアクセスを許可する。
+adapter が `OPENCODE_CONFIG_CONTENT` に生成する設定は、`providers.bench` の `package: @opencode/ai/providers/openai-compatible`、`settings.baseURL`、ダミーの `settings.apiKey`、`models` を使う。`update: disable`、`share: disabled`、空の `mcp.servers`、`automations: false`、`warming: false` を設定する。`permissions` は `action`・`resource`・`effect` のルール配列で、既定拒否から shell・read・edit・glob・grep・todowrite と `/tmp/*` の外部ディレクトリアクセスを許可する（v2.5.1 実機で `policies` は deny-overrides となり `bench/*` を遮断するため付与しない）。さらに `plugins: ["-opencode.tools"]` で組み込み `opencode.tools` プラグインを無効化する。v2.5.1 の `opencode_worktree_remove` は `edit` 権限で判定されるため `permissions` の名前 deny では止まらず、プラグイン無効化により未登録ツールとして拒否される。
 
 `--variant high` ならモデルに `capabilities.reasoning.supported: true` と `effort: [high]`、`variants: [{id: high, body: {reasoning_effort: high}}]` を設定し、selector を `bench/<model>#high` にする。variant は上流が対応する値を指定する。`--reasoning-effort` は Codex 専用。
 
