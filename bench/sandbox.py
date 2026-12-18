@@ -787,9 +787,15 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
         doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
     elif observed or generations:
         doc["tool_calls_observed"] = observed
-    cached = [item["cache_read_input_tokens"] for item in generations]
-    if not metrics_complete or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
-        doc["cache_read_input_tokens"] = None
+    cached = [item.get("cache_read_input_tokens") for item in generations]
+    transcript_cached = doc["cache_read_input_tokens"]
+    doc["cache_read_input_tokens"] = None
+    if metrics_complete and all(type(count) is int and count >= 0 for count in cached):
+        total_cached = sum(cached)
+        # OpenCode が transcript に値を出さない場合も、完全な egress 実測値を保持する。
+        if (total_cached == transcript_cached
+                or (client == "opencode" and transcript_cached is None)):
+            doc["cache_read_input_tokens"] = total_cached
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript+egress"
     doc["client"] = client

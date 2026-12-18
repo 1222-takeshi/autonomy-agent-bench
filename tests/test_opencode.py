@@ -16,6 +16,41 @@ def event(kind, **part):
     return json.dumps({"type": kind, "sessionID": "test-session", "part": part}) + "\n"
 
 
+class CacheUsageTests(unittest.TestCase):
+    def write_usage(self, cached, *, complete=True, transcript_cache=None):
+        metrics = [{"input_tokens": 10, "output_tokens": 5, "tool_calls": 0,
+                    "response_model": "served", **item} for item in cached]
+        transcript = [event("step_finish", tokens={"input": 10, "output": 5})]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "usage.json"
+            with mock.patch.object(opencode, "parse_transcript", wraps=opencode.parse_transcript) as parse:
+                if transcript_cache is not None:
+                    parse.return_value = {**opencode.parse_transcript(transcript),
+                                          "cache_read_input_tokens": transcript_cache}
+                sandbox._write_usage(path, transcript, "opencode", metrics,
+                                     metrics_complete=complete)
+            return json.loads(path.read_text())["cache_read_input_tokens"]
+
+    def test_observed_cache_tokens_are_preserved_without_transcript_cache(self):
+        for counts in ([7], [0], [3, 4]):
+            with self.subTest(counts=counts):
+                self.assertEqual(self.write_usage([
+                    {"cache_read_input_tokens": count} for count in counts]), sum(counts))
+
+    def test_missing_cache_or_incomplete_metrics_remain_unknown(self):
+        for cached in ([{}], [{"cache_read_input_tokens": None}],
+                       [{"cache_read_input_tokens": 7}, {}], []):
+            with self.subTest(cached=cached):
+                self.assertIsNone(self.write_usage(cached))
+        self.assertIsNone(self.write_usage([{"cache_read_input_tokens": 7}], complete=False))
+
+    def test_reported_transcript_cache_must_match_observed_total(self):
+        for transcript_cache, expected in ((7, 7), (8, None)):
+            with self.subTest(transcript_cache=transcript_cache):
+                self.assertEqual(self.write_usage([{"cache_read_input_tokens": 7}],
+                                                 transcript_cache=transcript_cache), expected)
+
+
 class TranscriptTests(unittest.TestCase):
     def test_multiple_steps_use_reported_input_and_output_only(self):
         usage = opencode.parse_transcript([
