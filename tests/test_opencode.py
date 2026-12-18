@@ -1,5 +1,6 @@
 import contextlib
 import io
+import fnmatch
 import json
 import os
 import tempfile
@@ -8,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bench import opencode, run, sandbox
+from bench import egress, opencode, run, sandbox
 
 
 def event(kind, **part):
@@ -67,7 +68,7 @@ class TranscriptTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def test_assumed_unverified_provider_schema_uses_fixed_gateway(self):
+    def test_pinned_v2_provider_schema_uses_fixed_gateway(self):
         for model, path in (("org/hosted-model", "/api/v1"), ("quantized-local", "/v1")):
             with self.subTest(model=model):
                 base_url = "http://egress:18888" + path
@@ -79,7 +80,43 @@ class ConfigTests(unittest.TestCase):
                         "models": {model: {"name": model}},
                     },
                 })
-                self.assertEqual(config["enabled_providers"], ["bench"])
+                self.assertEqual(config["update"], "disable")
+                self.assertNotIn("enabled_providers", config)
+                self.assertNotIn("autoupdate", config)
+                self.assertNotIn("permission", config)
+
+    def test_official_v251_native_schema_fields_and_ordered_permissions(self):
+        # 公式 v2.5.1 packages/schema/src/{config,permission}.ts の使用部分を検証する。
+        config = opencode.provider_config("model", "http://egress:18888/v1", 18888)
+        self.assertEqual(set(config), {"providers", "update", "share", "mcp", "permissions",
+                                       "policies", "automations", "warming"})
+        self.assertIn(config["update"], ("disable", "notify", "auto"))
+        self.assertIs(config["automations"], False)
+        self.assertIs(config["warming"], False)
+        self.assertEqual(config["mcp"], {"servers": {}})
+        for key in ("permissions", "policies"):
+            self.assertIsInstance(config[key], list)
+            for rule in config[key]:
+                self.assertEqual(set(rule), {"action", "resource", "effect"})
+                self.assertTrue(all(isinstance(value, str) for value in rule.values()))
+                self.assertIn(rule["effect"], ("allow", "deny", "ask"))
+
+        def decide(rules, action, resource):
+            result = "ask"
+            for rule in rules:
+                if (fnmatch.fnmatchcase(action, rule["action"])
+                        and fnmatch.fnmatchcase(resource, rule["resource"])):
+                    result = rule["effect"]
+            return result
+
+        for tool in ("shell", "read", "edit", "glob", "grep", "todowrite"):
+            self.assertEqual(decide(config["permissions"], tool, "anything"), "allow")
+        for tool in ("webfetch", "websearch", "subagent", "execute", "question", "skill",
+                     "generate_image", "unknown", "some_mcp_tool"):
+            self.assertEqual(decide(config["permissions"], tool, "anything"), "deny")
+            self.assertEqual(decide(config["policies"], "tool.use", tool + ":anything"), "deny")
+        self.assertEqual(decide(config["policies"], "provider.use", "bench"), "allow")
+        self.assertEqual(decide(config["policies"], "provider.use", "openai"), "deny")
 
     def test_selector_preserves_model_punctuation_and_variant(self):
         _, command = opencode.client_args("org/model:tag+q4", "0.fast_v-2", "/v1", sandbox.EGRESS_PORT)
@@ -117,10 +154,18 @@ class LauncherTests(unittest.TestCase):
             "BENCH_WALL_SECONDS": "60", "BENCH_TOOL_CALLS": "2",
         }
         self.argv = [
-            "--client", "opencode", "--agent-image", "agent:{case}", "--egress-image", "grader:case",
+            "--client", "opencode", "--max-requests", "10", "--agent-image", "agent:{case}", "--egress-image", "grader:case",
             "--endpoint", "https://endpoint.example.test", "--model", "org/model", "--key-file", str(self.key),
         ]
-        self.docker = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="ready"))
+        def docker(argv, **kwargs):
+            if argv[1:3] == ["network", "inspect"]:
+                output = json.dumps([{"Internal": True, "Driver": "bridge", "IPAM": {"Config": []}}])
+            elif argv[1] == "logs":
+                output = "ready\nchat metrics started\nchat tool observed\nchat tool observed\nchat metrics 2 0 9 10 model\negress attempts 1\n"
+            else:
+                output = "ready"
+            return SimpleNamespace(returncode=0, stdout=output)
+        self.docker = mock.Mock(side_effect=docker)
         self.popen = mock.Mock(return_value=SimpleNamespace(
             stdout=iter([event("step_finish", tokens={"output": 9}),
                          event("tool_use", callID="a"), event("tool_use", callID="b")]),
@@ -132,7 +177,8 @@ class LauncherTests(unittest.TestCase):
         original = sandbox.run_sandbox
         with mock.patch.object(sandbox, "run_sandbox", side_effect=lambda args, env: original(
                 args, env, docker=self.docker, popen=self.popen, out=io.StringIO())):
-            with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(self.stderr):
+            with mock.patch.object(sandbox, "_manifest_path", return_value=None), mock.patch.dict(
+                    os.environ, self.env, clear=True), contextlib.redirect_stderr(self.stderr):
                 return sandbox.main(argv)
 
     def test_mocked_launch_reuses_isolation_prompt_and_budget_contract(self):
@@ -149,17 +195,16 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("</dev/null", args[-2])
         self.assertIn("--standalone run", args[-2])
         self.assertIn("--format json --auto --archived", args[-2])
-        self.assertEqual(self.docker.call_args_list[0].args[0][:4],
-                         ["docker", "network", "create", "--internal"])
-        egress = self.docker.call_args_list[1].args[0]
+        self.assertIn("--internal", self.docker.call_args_list[0].args[0])
+        egress = next(call.args[0] for call in self.docker.call_args_list if "--network-alias" in call.args[0])
         self.assertIn("18888=endpoint.example.test:443", egress)
-        self.assertEqual(egress[-2:], ["--auth-style", "bearer"])
+        self.assertEqual(egress[egress.index("--auth-style") + 1], "bearer")
         self.assertEqual(self.prompt.read_text(encoding="utf-8"),
                          "# Task\n\n" + sandbox.rules_text(["ANALYSIS.md"], 60, 2))
         usage, note = run.read_usage(self.usage)
         self.assertIsNone(note)
         self.assertEqual((usage["client"], usage["source"], usage["schema_version"]),
-                         ("opencode", "transcript", 1))
+                         ("opencode", "transcript+egress", sandbox.SCHEMA_VERSION))
         self.assertEqual(run.budget_exceeded(usage, {"output_tokens": 8, "tool_calls": 1}),
                          ["output_tokens", "tool_calls"])
         self.assertEqual(run.budget_exceeded(usage, {"output_tokens": 9, "tool_calls": 2}), [])
@@ -175,7 +220,7 @@ class LauncherTests(unittest.TestCase):
         settings = config["providers"]["bench"]["settings"]
         self.assertEqual(settings["baseURL"], "http://egress:18888/v1")
         self.assertEqual(settings["apiKey"], "bench-dummy")
-        egress = self.docker.call_args_list[1].args[0]
+        egress = next(call.args[0] for call in self.docker.call_args_list if "--network-alias" in call.args[0])
         self.assertIn("--http", egress)
         self.assertIn("18888=local-model.example.test:8080", egress)
 
@@ -185,7 +230,7 @@ class LauncherTests(unittest.TestCase):
             ["--variant="], ["--variant=-bad"],
             ["--api-path", "//outside.test/v1"], ["--endpoint", "https://inline:secret@endpoint.example.test"],
             ["--agent-image=--privileged"], ["--egress-image=--privileged"],
-            ["--memory", "0"], ["--cpus", "NaN"], ["--max-turns", "3"], ["--client-auth", "oauth"],
+            ["--memory", "0"], ["--cpus", "NaN"], ["--client-auth", "oauth"],
         ):
             with self.subTest(flags=flags):
                 self.assertEqual(self.launch(self.argv + flags), 2)
@@ -195,11 +240,41 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(self.usage.exists())
         self.assertNotIn("inline:secret", self.stderr.getvalue())
 
+    def test_saved_launcher_pins_opencode_and_records_cleanup_and_response_model(self):
+        docker_base = self.docker.side_effect
+        def docker(argv, **kwargs):
+            if argv[1:3] == ["image", "inspect"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps([
+                    {"Id": "sha256:" + "a" * 64, "RepoDigests": []}]))
+            if argv[-1] == "--version":
+                return SimpleNamespace(returncode=0, stdout="2.5.1")
+            return docker_base(argv, **kwargs)
+        args = SimpleNamespace(client="opencode", client_auth="api-key", reasoning_effort=None,
+                               agent_image="agent:{case}", egress_image="grader:case",
+                               endpoint="https://endpoint.example.test", key_file=str(self.key),
+                               model="org/model", variant=None, api_path="/v1", auth_style="bearer",
+                               max_requests=10, max_turns=None, memory="8g", cpus="4")
+        self.assertEqual(sandbox.run_sandbox(args, self.env, docker=docker,
+                                             popen=self.popen, out=io.StringIO()), 0)
+        evidence = json.loads(self.usage.with_name("sandbox.json").read_text())
+        self.assertEqual(evidence["client_version"], "2.5.1")
+        self.assertTrue(evidence["candidate_started"])
+        self.assertTrue(evidence["sandbox_cleanup_verified"])
+        self.assertEqual(evidence["response_model"], "model")
+        self.assertIn("sandbox/bench/opencode.py", evidence["files_sha256"])
+        self.assertIn("--chat-model", evidence["egress_argv"])
+        self.assertIn("--request-limit", evidence["egress_argv"])
+        self.assertNotIn(str(self.key), json.dumps(evidence))
+        for version in ("2.5.0", "2.6.0", "garbage"):
+            with self.subTest(version=version), self.assertRaises(sandbox.UsageError):
+                sandbox._client_version(mock.Mock(return_value=SimpleNamespace(
+                    returncode=0, stdout=version)), "opencode", "sha256:" + "a" * 64)
+
     def test_claude_code_rejects_opencode_options(self):
         for flags in (["--variant", "high"], ["--api-path", "/api/v1"]):
             with self.subTest(flags=flags):
                 with self.assertRaises(SystemExit) as raised:
-                    self.launch(self.argv + ["--client", "claude-code", "--max-turns", "3", *flags])
+                    self.launch(self.argv + ["--client", "claude-code", *flags])
                 self.assertEqual(raised.exception.code, 2)
                 self.assertIn("--variant and --api-path require OpenCode", self.stderr.getvalue())
                 self.docker.assert_not_called()
@@ -210,8 +285,8 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(style=style):
                 self.docker.reset_mock()
                 self.assertEqual(self.launch(self.argv + ["--auth-style", style]), 0)
-                egress = self.docker.call_args_list[1].args[0]
-                self.assertEqual(egress[-2:], ["--auth-style", style])
+                egress = next(call.args[0] for call in self.docker.call_args_list if "--network-alias" in call.args[0])
+                self.assertEqual(egress[egress.index("--auth-style") + 1], style)
 
     def test_usage_written_on_nonzero_exit_and_launch_exception(self):
         self.popen.return_value.wait = lambda: 7
@@ -225,3 +300,137 @@ class LauncherTests(unittest.TestCase):
         self.assertIsNone(note)
         self.assertIsNone(usage["output_tokens"])
         self.assertIsNone(usage["is_error"])
+
+
+class ChatEgressTests(unittest.TestCase):
+    def collect(self, frames, *, chunk_size=1):
+        wire = b"".join(b"data: " + (frame if isinstance(frame, bytes) else
+                                  json.dumps(frame).encode()) + b"\n\n" for frame in frames)
+        with mock.patch.object(egress, "_write_log") as log:
+            metrics = egress._ChatMetrics()
+            for index in range(0, len(wire), chunk_size):
+                metrics.feed(wire[index:index + chunk_size])
+            metrics.close()
+        return "".join(call.args[0] for call in log.call_args_list)
+
+    def frames(self):
+        return [
+            {"model": "served-model", "choices": [{"index": 0, "delta": {
+                "tool_calls": [{"index": 0, "id": "a", "function": {"name": "shell"}}]}}]},
+            {"model": "served-model", "choices": [{"index": 0, "delta": {
+                "tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]},
+                "finish_reason": "tool_calls"}]},
+            {"model": "served-model", "choices": [], "usage": {
+                "prompt_tokens": 20, "completion_tokens": 9,
+                "prompt_tokens_details": {"cached_tokens": 0}}}, b"[DONE]",
+        ]
+
+    def test_fragmented_stream_deduplicates_tools_and_uses_wire_usage(self):
+        log = self.collect(self.frames())
+        self.assertEqual(log.count("chat tool observed\n"), 1)
+        self.assertIn("chat metrics 1 0 9 20 served-model\n", log)
+        docker = mock.Mock(return_value=SimpleNamespace(
+            returncode=0, stdout="chat metrics started\n" + log + "egress attempts 1\n", stderr=""))
+        metrics, complete, observed = sandbox._egress_metrics(docker, "gateway", "chat")
+        self.assertTrue(complete)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "usage.json"
+            model = sandbox._write_usage(path, [event("step_finish", tokens={"output": 1})],
+                                         "opencode", metrics, metrics_complete=complete, observed=observed)
+            usage, _ = run.read_usage(path)
+            self.assertEqual(model, "served-model")
+            self.assertEqual((usage["output_tokens"], usage["tool_calls"]), (9, 1))
+            self.assertEqual(usage["schema_version"], sandbox.SCHEMA_VERSION)
+            self.assertEqual(usage["source"], "transcript+egress")
+
+    def test_incomplete_or_invalid_stream_cannot_claim_complete_metrics(self):
+        for change in ("no_done", "no_usage", "bad_choice", "bad_usage", "model_change"):
+            frames = self.frames()
+            if change == "no_done":
+                frames.pop()
+            elif change == "no_usage":
+                frames.pop(2)
+            elif change == "bad_choice":
+                frames[0]["choices"][0]["index"] = 1
+            elif change == "bad_usage":
+                frames[2]["usage"]["completion_tokens"] = True
+            else:
+                frames[2]["model"] = "other"
+            with self.subTest(change=change):
+                log = self.collect(frames)
+                docker = mock.Mock(return_value=SimpleNamespace(
+                    returncode=0, stdout="chat metrics started\n" + log + "egress attempts 1\n", stderr=""))
+                metrics, complete, observed = sandbox._egress_metrics(docker, "gateway", "chat")
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "usage.json"
+                    sandbox._write_usage(path, [], "opencode", metrics,
+                                         metrics_complete=complete, observed=observed)
+                    usage, _ = run.read_usage(path)
+                    self.assertIsNone(usage["output_tokens"])
+
+    def test_chat_handler_relays_streaming_and_json_with_measured_usage(self):
+        doc = {"model": "org/model", "choices": [{"index": 0, "finish_reason": "tool_calls",
+                "message": {"tool_calls": [{"id": "a", "type": "function",
+                                             "function": {"name": "shell", "arguments": "{}"}}]}}],
+               "usage": {"prompt_tokens": 20, "completion_tokens": 9}}
+        stream = b"".join(b"data: " + (frame if isinstance(frame, bytes) else
+                                    json.dumps(frame).encode()) + b"\n\n" for frame in self.frames())
+        for content_type, data in ((b"application/json", json.dumps(doc).encode()),
+                                   (b"text/event-stream", stream)):
+            with self.subTest(content_type=content_type):
+                client = mock.Mock()
+                payload = b'{"model":"org/model","messages":[],"stream":true}'
+                client.recv.return_value = (b"POST /v1/chat/completions HTTP/1.1\r\n"
+                                            b"Content-Length: %d\r\n\r\n" % len(payload) + payload)
+                connect = mock.MagicMock()
+                upstream = connect.return_value.__enter__.return_value
+                upstream.makefile.return_value = io.BytesIO(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: " + content_type +
+                    b"\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+                handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                                   connect, "bearer", 443, egress._AttemptBudget(1),
+                                                   model="org/model", chat_path=b"/v1/chat/completions")
+                with mock.patch.object(egress, "_write_log") as log:
+                    handler(client)
+                logs = "".join(call.args[0] for call in log.call_args_list)
+                self.assertIn("chat metrics started\n", logs)
+                self.assertNotIn("partial", logs)
+                self.assertRegex(logs, r"chat metrics 1 (?:missing|0) 9 20 (?:org/model|served-model)")
+                self.assertTrue(b"".join(call.args[0] for call in client.sendall.call_args_list).endswith(data))
+
+    def test_gateway_restricts_route_model_tools_and_shared_request_budget(self):
+        def client(body, path="/api/v1/chat/completions", extra=""):
+            payload = json.dumps(body).encode()
+            sock = mock.Mock()
+            sock.recv.return_value = (f"POST {path} HTTP/1.1\r\nHost: egress\r\n"
+                                      f"Content-Length: {len(payload)}\r\n{extra}\r\n").encode() + payload
+            return sock
+        body = {"model": "org/model", "messages": [], "stream": True}
+        connect = mock.MagicMock(side_effect=OSError("test upstream unavailable"))
+        budget = egress._AttemptBudget(1)
+        handler = egress._messages_handler(("example.test", 443), "fixture", 10, 65536,
+                                           connect, "bearer", 443, budget,
+                                           model="org/model", chat_path=b"/api/v1/chat/completions")
+        invalid = [client(body, "/v1/models"), client({**body, "model": "other"}),
+                   client({**body, "tools": [{"type": "web_search"}]}),
+                   client({**body, "tools": [{"type": "function", "function": {"name": "webfetch"}}]}),
+                   client({**body, "messages": [{"role": "user", "content": [
+                       {"type": "image_url", "image_url": {"url": "https://example.test"}}]}]}),
+                   client(body, extra="Transfer-Encoding: chunked\r\n")]
+        with mock.patch.object(egress, "_write_log"):
+            for sock in invalid:
+                handler(sock)
+                sock.sendall.assert_called_once_with(egress.BAD_REQUEST)
+            connect.assert_not_called()
+            first, second = client(body), client(body)
+            handler(first)
+            handler(second)
+        self.assertEqual(connect.call_count, 1)
+        second.sendall.assert_called_once_with(egress.BUDGET_EXHAUSTED)
+        sock = client(body)
+        wire, _ = egress._messages_request(sock, ("example.test", 443), "fixture", "bearer", 443,
+                                          65536, "org/model", b"/api/v1/chat/completions")
+        head, payload = wire.split(b"\r\n\r\n", 1)
+        self.assertEqual(json.loads(payload)["stream_options"], {"include_usage": True})
+        self.assertIn(b"Content-Length: " + str(len(payload)).encode(), head)
+        self.assertIn(b"Authorization: Bearer fixture", head)

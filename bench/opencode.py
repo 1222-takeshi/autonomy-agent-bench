@@ -3,14 +3,16 @@ import json
 import re
 
 
-_MODEL = r"[A-Za-z0-9][A-Za-z0-9._:+-]*(?:/[A-Za-z0-9][A-Za-z0-9._:+-]*)*"
+VERSION = "2.5.1"
+
+MODEL_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:+-]*(?:/[A-Za-z0-9][A-Za-z0-9._:+-]*)*"
 _API_PATH = r"(?:/[A-Za-z0-9_-]+)*/v1"
-_TOOLS = ("bash", "read", "edit", "write", "glob", "grep", "todowrite")
+_TOOLS = ("shell", "read", "edit", "glob", "grep", "todowrite")
 
 
 def provider_config(model, base_url, egress_port):
-    """Build the assumed OpenCode provider and permission schema (unverified)."""
-    if not re.fullmatch(_MODEL, model):
+    """固定版 OpenCode v2.5.1 のネイティブ設定を生成する。"""
+    if not re.fullmatch(MODEL_ID_PATTERN, model):
         raise ValueError("--model must be an upstream model ID without a variant")
     if not re.fullmatch(rf"http://egress:{egress_port}{_API_PATH}", base_url):
         raise ValueError("OpenCode baseURL must point to the sandbox egress and end in /v1")
@@ -22,16 +24,31 @@ def provider_config(model, base_url, egress_port):
                 "models": {model: {"name": model}},
             },
         },
-        "enabled_providers": ["bench"],
-        "autoupdate": False,
+        "update": "disable",
         "share": "disabled",
-        "mcp": {},
-        "permission": {"*": "deny", **dict.fromkeys(_TOOLS, "allow")},
+        "mcp": {"servers": {}},
+        "automations": False,
+        "warming": False,
+        "policies": [
+            {"action": "provider.use", "resource": "*", "effect": "deny"},
+            {"action": "provider.use", "resource": "bench", "effect": "allow"},
+            {"action": "tool.use", "resource": "*", "effect": "deny"},
+            *({"action": "tool.use", "resource": tool + ":*", "effect": "allow"}
+              for tool in ("shell", "read", "edit", "write", "patch", "glob", "grep", "todowrite")),
+            *({"action": action, "resource": "*", "effect": "deny"}
+              for action in ("mcp.use", "skill.use", "plugin.use", "websearch.use",
+                             "integration.connect", "integration.use")),
+        ],
+        "permissions": [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            *({"action": tool, "resource": "*", "effect": "allow"} for tool in _TOOLS),
+            {"action": "external_directory", "resource": "/tmp/*", "effect": "allow"},
+        ],
     }
 
 
 def client_args(model, variant, api_path, egress_port):
-    """Return the image command and Docker env flags for assumed OpenCode settings (unverified)."""
+    """固定版クライアントのコマンドと隔離環境設定を返す。"""
     config = provider_config(model, f"http://egress:{egress_port}{api_path}", egress_port)
     if variant is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", variant):
         raise ValueError("invalid --variant")

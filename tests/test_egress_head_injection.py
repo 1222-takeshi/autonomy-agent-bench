@@ -20,6 +20,7 @@ UPSTREAM = ("up.example", 8080)
 REQUEST_LINE = "POST /v1/chat HTTP/1.1"
 BAD_REQUEST_LINE = "bad request line"
 BAD_HEADER = "bad header"
+REASONS = {BAD_REQUEST_LINE: "bad_request_line", BAD_HEADER: "bad_header"}  # reject-log codes
 
 
 def head(request_line=REQUEST_LINE, *lines):
@@ -185,7 +186,7 @@ class HandleHttpInjectionTests(unittest.TestCase):
         return out.getvalue() + err.getvalue()
 
     def test_rejected_heads_get_400_and_never_connect_upstream(self):
-        for name, (raw, _) in REJECTED.items():
+        for name, (raw, message) in REJECTED.items():
             with self.subTest(name):
                 client, far = self.sockets()
                 far.sendall(raw)
@@ -196,7 +197,7 @@ class HandleHttpInjectionTests(unittest.TestCase):
                 self.assertEqual(response, egress.BAD_REQUEST)
                 self.assertEqual(client.fileno(), -1)
                 self.assertNotIn(KEY.encode(), response)
-                self.assertEqual(logged, "")
+                self.assertRegex(logged, r"^http \d+ REJECT %s\n$" % REASONS[message])
 
     def test_valid_head_still_reaches_upstream_rewritten(self):
         raw = head("POST /v1/chat HTTP/1.1", "Host: agent.local", "Authorization: Bearer dummy",
