@@ -284,7 +284,7 @@ class HandleHttpFailureTests(SocketCase):
         self.assertEqual(seen, [(UPSTREAM, egress.CONNECT_TIMEOUT)])
         self.assertEqual(drain(far), egress.BAD_GATEWAY)
         self.assertEqual(client.fileno(), -1)
-        self.assertEqual(captured.text, "")
+        self.assertRegex(captured.text, r"^http \d+ REJECT bad_gateway\n$")
 
     def test_502_is_sent_even_if_client_already_gone(self):
         client, far = self.sockets(sendall=True)
@@ -330,7 +330,8 @@ class HandleHttpFailureTests(SocketCase):
         self.assertEqual(drain(far), b"")
         self.assertEqual(drain(upstream_far), b"")
         self.assertEqual((client.fileno(), upstream.fileno()), (-1, -1))
-        self.assertEqual(captured.text, "")  # nothing was relayed, so no route line is logged
+        # nothing was relayed, so only a reject line is logged, not a route line
+        self.assertRegex(captured.text, r"^http \d+ REJECT upstream_send_failed\n$")
 
     def test_getsockname_failure_logs_listen_port_zero(self):
         client, far = self.sockets(getsockname=True)

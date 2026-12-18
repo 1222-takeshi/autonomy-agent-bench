@@ -27,7 +27,7 @@
    - bundle・採点テスト・catalog の hash を実行前と比べる。改変されていれば `invalid_submission` とする。
 5. 採点用の `grading/` を bundle から改めて展開し、許可された変更だけを適用して `bench.verify` に渡す。
    agent が `build/` などの無視されるディレクトリに置いたものは採点に入らない。
-6. `run.json` を最後に書く。`run.json` のない run ディレクトリは未完了として扱う。
+6. 確定したマニフェストの SHA-256 を `run.json.sha256` に保存し、最後に `run.json` を公開する。`run.json` のない run ディレクトリは未完了として扱う。
 
 ## コマンド
 
@@ -64,33 +64,41 @@ agent 定義の例:
 
 | 条件 | 状態 | `status_reason` |
 |---|---|---|
-| agent を起動できない | `infra_error` | `agent_start_failed` |
+| 隔離リソースの撤去を確認できない | `infra_error` | `sandbox_cleanup_failed` |
+| 候補を起動できない（隔離ランチャーの事前確認失敗を含む） | `infra_error` | `agent_start_failed` |
 | bundle・採点テスト・catalog の改変 | `invalid_submission` | `bundle_changed` など |
 | 編集範囲の外の変更、リンク、特殊ファイル | `invalid_submission` | `edit_outside_editable_paths` |
 | 制限時間の超過 | `task_fail` | `wall_budget_exceeded` |
 | 出力 tokens・tool 回数の超過 | `task_fail` | `budget_exceeded:<項目>` |
+| 隔離実行で生成完了を確認できないか、出力 tokens またはツール回数が欠ける | `infra_error` | `budget_metrics_missing` |
 | 採点結果がある | 採点結果の状態 | `graded` |
 | 採点記録が読めない | `infra_error` | `verify_record_invalid` |
 
 ## 実行記録
+
+ランチャーは終了時に当該試行の Docker リソースを egress から順に撤去します。撤去コマンドが失敗した場合は再試行し、それでも失敗した場合は残存を確認します。壁時計タイムアウトなどでランチャーの撤去確認が得られなければ、runner がプロセスグループの終了後に同じ手順を実行します。
 
 ```text
 <runs>/<case id>/<run id>/
   workspace/   agent が作業したコピー
   grading/     bundle + 許可された変更（採点に使ったもの）
   agent.stdout  agent.stderr  usage.json
-  changes.patch  verify.json  run.json
+  changes.patch  verify.json  run.json  run.json.sha256
+  prompt.md  sandbox.json  sandbox/   隔離ランチャーを使った場合
 ```
 
 `run.json` には次のものを残す。
 
 - ケース・catalog・bundle・採点テストの hash。
 - image、予算、agent の名前・argv・`info`。
-- 終了状況、使用量、変更、違反。
+- 隔離実行では、実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.argv` と `agent.launcher_argv` では資格情報パスと URL 検証で拒否された `--endpoint` の値を伏せる。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
+- 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 採点の要約と `verify.json` の hash。
 - 時刻、Python の版。
 
-argv にはローカルのパスが入りうるため、`run.json` をそのまま公開しない。
+run ディレクトリで `sha256sum -c run.json.sha256` を実行すると、マニフェストを照合できる。argv にローカルのパスが含まれる場合があるため、`run.json` は非公開で保管する。
+
+再試行で元の `agent.launcher_argv` を agent 定義の `argv` に使う場合は、伏せた資格情報パスを実行用の値に置き換える。タグが更新されても同じイメージで実行できるよう、`--agent-image` には `agent.sandbox.agent_image.id`、`--egress-image` には `agent.sandbox.egress_image.id` の `sha256:` で始まる記録値を指定する。両方の ID がローカルに揃っていることを確認する。明示した `bench/sandbox.py` と同じ保存先にある関連ファイルを再試行の `sandbox/` にコピーし、そのコピーから起動する。相対パスは runner を起動したディレクトリから解決する。
 
 ## 集計
 
@@ -98,9 +106,10 @@ argv にはローカルのパスが入りうるため、`run.json` をそのま�
 python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--format md|json] [--out FILE]
 ```
 
-`run.json` をケースと agent ごとに集計し、表にする。
+`run.json` をケース・agent 名・クライアント名と版・実応答モデルで集計し、表にする。実行設定ごとに一意の agent 名を指定する。
 
-- 表の列: 回数、状態ごとの件数、合格率、所要時間・出力 tokens・入力 tokens・tool 回数の中央値。
+- 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
+- キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 比較表への掲載には、全試行の実測値と `agent.sandbox.response_model` の一致を、[AGENTS.md](../AGENTS.md) の他の条件と併せて個別に確認する。
 - `infra_error` と未完了（`run.json` がない、壊れている）の run は件数に出すが、採点と中央値には含めない（[protocol.md](protocol.md)）。
 - 出力するのは集計値だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。
@@ -115,5 +124,5 @@ host で直接動かす場合の限界は次のとおり。
 - **workspace の外を読める。** agent は host のファイル、他の run、非公開の cache を読める。
 - **記録を後から書き換えられる。** `setsid` などで process group から抜けた子プロセスは、終了時の SIGKILL で止まらない。
   そうした子プロセスは、runner が `run.json` を書いたあとでも run ディレクトリを書き換えうる。
-- **使用量は自己申告。** `usage.json` は agent 側（adapter）が書く。runner はモデルを呼ばないため、tokens と tool 回数を独立に測れない。sandbox の launcher は container の外で transcript から書く。
+- 隔離ランチャーは候補の外で transcript と egress ログから `usage.json` を作る。出力 tokens とツール回数の予算判定には egress の計測を使う。一般の adapter を使う場合、使用量は adapter が記録する。
 - **採点には固有の限界がある。** 採点器の限界は [verify.md](verify.md#限界) を参照。

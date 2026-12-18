@@ -18,9 +18,11 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 import bench.catalog as catalog
+import bench.sandbox as sandbox_launcher
 import bench.verify as verify
 import bench.workspace as workspace
 
@@ -144,6 +146,8 @@ def budget_exceeded(usage, limits):
     exceeded = []
     for key in ("output_tokens", "tool_calls"):
         value = usage.get(key)
+        if value is None:
+            value = usage.get(key + "_observed")
         if isinstance(value, int) and not isinstance(value, bool) and value > limits.get(key, 0):
             exceeded.append(key)
     return exceeded
@@ -152,10 +156,12 @@ def budget_exceeded(usage, limits):
 def decide(agent_result, violations, exceeded, verify_record):
     """Pick the first matching outcome: ``(status, reason)``.
 
-    Precedence: an agent that never started, edits outside the editable paths,
-    a wall-clock timeout, a budget breach, a valid verify record, otherwise an
-    infra error for the bad record.
+    Precedence: a sandbox cleanup failure, an agent that never started, edits
+    outside the editable paths, a wall-clock timeout, a budget breach, missing
+    budget metrics, and the verify record.
     """
+    if agent_result.get("sandbox_cleanup_failed"):
+        return ("infra_error", "sandbox_cleanup_failed")
     if not agent_result.get("started"):
         return ("infra_error", "agent_start_failed")
     if violations:
@@ -164,6 +170,8 @@ def decide(agent_result, violations, exceeded, verify_record):
         return ("task_fail", "wall_budget_exceeded")
     if exceeded:
         return ("task_fail", "budget_exceeded:" + ",".join(exceeded))
+    if agent_result.get("budget_metrics_missing"):
+        return ("infra_error", "budget_metrics_missing")
     if isinstance(verify_record, dict) and verify_record.get("status") in STATUSES:
         return (verify_record["status"], "graded")
     return ("infra_error", "verify_record_invalid")
@@ -351,15 +359,48 @@ def _preconditions(args):
     }
 
 
-def _write_manifest(path, manifest):
-    """Write ``manifest`` atomically: a temp file, then ``os.replace``."""
-    text = json.dumps(manifest, indent=2)
-    tmp = path.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
+def _write_synced(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def _write_manifest(path, manifest):
+    """Publish the checksum before the final manifest marks the run complete."""
+    tmp = path.with_suffix(".tmp")
+    _write_synced(tmp, json.dumps(manifest, indent=2))
+    checksum = path.with_name(path.name + ".sha256")
+    checksum_tmp = checksum.with_name(checksum.name + ".tmp")
+    _write_synced(checksum_tmp, f"{workspace.sha256_file(tmp)}  {path.name}\n")
+    os.replace(checksum_tmp, checksum)
     os.replace(tmp, path)
+
+
+def _redact_agent_argv(argv):
+    """Redact credential paths and rejected endpoints, including abbreviated options."""
+    saved = list(argv)
+    for index, arg in enumerate(argv):
+        option, separator, value = arg.partition("=")
+        is_key = option.startswith("--k") and "--key-file".startswith(option)
+        is_endpoint = option.startswith("--en") and "--endpoint".startswith(option)
+        if not (is_key or is_endpoint):
+            continue
+        if not separator:
+            index += 1
+            if index == len(argv) or argv[index].startswith("--"):
+                continue
+            value = argv[index]
+        replacement = "<credential>"
+        if is_endpoint:
+            try:
+                sandbox_launcher.parse_endpoint(value)
+            except sandbox_launcher.UsageError:
+                replacement = "<invalid-endpoint>"
+            else:
+                continue
+        saved[index] = option + separator + replacement if separator else replacement
+    return saved
 
 
 def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
@@ -369,6 +410,13 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
     case = ctx["case"]
     agent = ctx["agent"]
     limits = case["limits"]
+    agent_record = {"name": agent["name"], "argv": _redact_agent_argv(agent["argv"]),
+                    "info": agent.get("info", {}),
+                    "env_keys": sorted(agent.get("env", {}).keys())}
+    if "launcher_argv" in ctx:
+        agent_record["launcher_argv"] = _redact_agent_argv(ctx["launcher_argv"])
+    if ctx.get("sandbox") is not None:
+        agent_record["sandbox"] = ctx["sandbox"]
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": ctx["run_id"],
@@ -385,9 +433,7 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
         "limits": {"wall_seconds": limits["wall_seconds"],
                    "output_tokens": limits["output_tokens"],
                    "tool_calls": limits["tool_calls"]},
-        "agent": {"name": agent["name"], "argv": agent["argv"],
-                  "info": agent.get("info", {}),
-                  "env_keys": sorted(agent.get("env", {}).keys())},
+        "agent": agent_record,
         "agent_result": agent_result,
         "usage": usage,
         "usage_note": usage_note,
@@ -441,6 +487,62 @@ def _prepare_workspace(ctx, run_dir, top):
     return workspace_dir
 
 
+def _record_sandbox(ctx, sandbox, args):
+    ctx["sandbox"] = sandbox
+    if sandbox is None:
+        return
+    sandbox["runner_limits"] = {"verify_timeout_seconds": args.verify_timeout,
+                                "agent_kill_grace_seconds": args.kill_grace}
+    files = sandbox.get("files_sha256")
+    if isinstance(files, dict):
+        for filename in ("agent.stdout", "agent.stderr", "usage.json"):
+            path = ctx["run_dir"] / filename
+            if path.is_file() and not path.is_symlink():
+                files[filename] = workspace.sha256_file(path)
+
+
+def _sandbox_invocation(argv):
+    """Return the explicit script path (if any) and sandbox launcher arguments."""
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == "--":
+            arg = next(args, "")
+            break
+        if arg == "-" or not arg.startswith("-"):
+            break
+        mode = re.fullmatch(r"-[bBdEiIOPqRsSuvx]*([cmWX])(.*)", arg)
+        if mode:
+            option, attached = mode.groups()
+            if option == "c":
+                return None
+            value = attached or next(args, "")
+            if option == "m":
+                return (None, list(args)) if value == "bench.sandbox" else None
+        elif arg == "--check-hash-based-pycs":
+            next(args, None)
+    else:
+        return None
+    script = Path(arg)
+    return (script, list(args)) if script.parts[-2:] == ("bench", "sandbox.py") else None
+
+
+def _agent_command(argv, workspace_dir):
+    invocation = _sandbox_invocation(argv)
+    if invocation is None:
+        return argv, workspace_dir, False
+    script, launcher_args = invocation
+    # 保存版から起動し、bundle と環境変数を Python の探索から外す。
+    run_dir = workspace_dir.parent
+    launcher = sandbox_launcher.saved_launcher(run_dir)
+    repo = Path(sandbox_launcher.__file__).resolve().parent.parent
+    source_root = script.absolute().parents[1] if script is not None else repo
+    try:
+        sandbox_launcher._snapshot_sources(run_dir, source_root)
+    except OSError:
+        raise UsageError("cannot save sandbox launcher sources") from None
+    return [sys.executable, "-Esu", str(launcher), *launcher_args], repo, True
+
+
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     """Run the agent, then capture usage, changes, and editable-path edits.
 
@@ -458,6 +560,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_WORKSPACE": str(workspace_dir),
         "BENCH_TASK_FILE": str(workspace_dir / "TASK.md"),
         "BENCH_USAGE_FILE": str(run_dir / "usage.json"),
+        "BENCH_SANDBOX_FILE": str(run_dir / "sandbox.json"),
         "BENCH_IMAGE": ctx["image"],
         "BENCH_PACKAGE": ctx["package"],
         "BENCH_EDITABLE_PATHS": json.dumps(case["editable_paths"]),
@@ -465,15 +568,44 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
         "BENCH_OUTPUT_TOKENS": str(limits["output_tokens"]),
         "BENCH_TOOL_CALLS": str(limits["tool_calls"]),
     }
+    argv, cwd, is_sandbox = _agent_command(agent["argv"], workspace_dir)
+    if is_sandbox:
+        ctx["launcher_argv"] = argv
+    sandbox_id = uuid.uuid4().hex
+    bench_vars["BENCH_SANDBOX_ID"] = sandbox_id
     env = agent_env(agent, bench_vars, os.environ)
     agent_result = run_agent(
-        agent["argv"], workspace_dir, env,
+        argv, cwd, env,
         run_dir / "agent.stdout", run_dir / "agent.stderr",
         limits["wall_seconds"], args.kill_grace)
 
+    sandbox, _ = read_usage(run_dir / "sandbox.json")
+    measured_sandbox = (sandbox or {}).get("sandbox_id") == sandbox_id
+    cleanup_verified = sandbox.get("sandbox_cleanup_verified") if measured_sandbox else None
+    if (is_sandbox or measured_sandbox) and cleanup_verified is not True:
+        docker = partial(subprocess.run, cwd=cwd, env=env)
+        verified = sandbox_launcher.cleanup(docker, sandbox_launcher.names(sandbox_id))
+        if cleanup_verified is False or not verified:
+            agent_result["sandbox_cleanup_failed"] = True
+
+    _record_sandbox(ctx, sandbox, args)
+    if ((is_sandbox and not measured_sandbox)
+            or (sandbox or {}).get("candidate_started", not measured_sandbox) is not True):
+        agent_result["started"] = False
     usage, usage_note = read_usage(run_dir / "usage.json")
-    exceeded = budget_exceeded(usage, limits)
-    after = workspace.snapshot(workspace_dir)
+    budget_usage = usage
+    client = (sandbox or {}).get("client")
+    if is_sandbox or measured_sandbox or client in sandbox_launcher.CLIENTS:
+        measured = usage or {}
+        if (measured.get("source") != "transcript+egress"
+                or measured.get("schema_version") != sandbox_launcher.SCHEMA_VERSION):
+            budget_usage = None
+        counts = (measured.get(key) for key in ("tool_calls", "output_tokens"))
+        if budget_usage is None or any(type(value) is not int or value < 0 for value in counts):
+            agent_result["budget_metrics_missing"] = True
+    exceeded = budget_exceeded(budget_usage, limits)
+    # 撤去を確認できない候補は workspace をまだ更新している可能性がある。
+    after = before if agent_result.get("sandbox_cleanup_failed") else workspace.snapshot(workspace_dir)
     changes = workspace.diff_snapshots(before, after)
     violations = workspace.check_editable(changes, after, case["editable_paths"])
     return (start_dt, start_mono, agent_result, usage, usage_note,
@@ -484,12 +616,12 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
                       bundle_changed, integrity_failure, violations, exceeded):
     """Rebuild the grading tree and, when gradable, run the grader.
 
-    A changed bundle writes an empty patch with no grading tree. Otherwise the
-    pristine tree is rebuilt and the accepted patch is written. The grader runs
-    only when the run is gradable.
+    An unconfirmed cleanup or changed bundle writes an empty patch with no
+    grading tree. Otherwise the pristine tree is rebuilt and the accepted patch
+    is written. The grader runs only when the run is gradable.
     """
     run_dir = ctx["run_dir"]
-    if bundle_changed:
+    if bundle_changed or agent_result.get("sandbox_cleanup_failed"):
         grading = None
         (run_dir / "changes.patch").write_text("", encoding="utf-8")
     else:
@@ -504,7 +636,8 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
     verify_note = None
     gradable = (grading is not None and not integrity_failure
                 and agent_result.get("started") and not violations
-                and not agent_result.get("timed_out") and not exceeded)
+                and not agent_result.get("timed_out") and not exceeded
+                and not agent_result.get("budget_metrics_missing"))
     if gradable:
         workspace.apply_changes(workspace_dir, changes, grading)
         grade_invoked = True
@@ -567,11 +700,8 @@ def _execute(args, ctx):
     verify_obj, verify_note_out = _verify_summary(
         run_dir, grade_invoked, verify_record, verify_note)
 
-    if override_reason:
-        if agent_result.get("started"):
-            status, reason = ("invalid_submission", override_reason)
-        else:
-            status, reason = decide(agent_result, violations, exceeded, verify_record)
+    if override_reason and agent_result.get("started") and not agent_result.get("sandbox_cleanup_failed"):
+        status, reason = ("invalid_submission", override_reason)
     else:
         status, reason = decide(agent_result, violations, exceeded, verify_record)
 
@@ -594,10 +724,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         ctx = _preconditions(args)
+        return _execute(args, ctx)
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
-    return _execute(args, ctx)
 
 
 if __name__ == "__main__":
