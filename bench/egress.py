@@ -705,6 +705,45 @@ class _MessagesMetrics(_StreamMetrics):
 CHAT_TOOLS = ("shell", "read", "edit", "write", "patch", "glob", "grep", "todowrite")
 
 
+def _validate_chat_reasoning(message):
+    fields = {"reasoning_content", "reasoning", "reasoning_text", "reasoning_opaque", "reasoning_details"}
+    present = fields & message.keys()
+    if present and message["role"] != "assistant":
+        raise ValueError("reasoning requires an assistant message")
+    for field in present - {"reasoning_details"}:
+        if not isinstance(message[field], str):
+            raise ValueError("invalid Chat reasoning text")
+    if "reasoning_details" not in present:
+        return
+    details = message["reasoning_details"]
+    if not isinstance(details, list):
+        raise ValueError("invalid Chat reasoning details")
+    for detail in details:
+        if not isinstance(detail, dict):
+            raise ValueError("invalid Chat reasoning detail")
+        kind = detail.get("type")
+        payloads = {"reasoning.text": "text", "reasoning.summary": "summary",
+                    "reasoning.encrypted": "data", "summary": "summary", "encrypted": "encrypted"}
+        if not isinstance(kind, str) or kind not in payloads:
+            raise ValueError("invalid Chat reasoning detail type")
+        payload = payloads[kind]
+        common = {"id", "format", "index", "signature"} if kind.startswith("reasoning.") else set()
+        if detail.keys() - {"type", payload} - common:
+            raise ValueError("invalid Chat reasoning detail fields")
+        if payload in detail:
+            if not isinstance(detail[payload], str):
+                raise ValueError("invalid Chat reasoning detail text")
+        elif kind not in ("reasoning.text", "reasoning.summary"):
+            raise ValueError("missing Chat reasoning detail text")
+        for field in ("id", "signature"):
+            if field in detail and detail[field] is not None and not isinstance(detail[field], str):
+                raise ValueError("invalid Chat reasoning detail identifier")
+        if "format" in detail and not isinstance(detail["format"], str):
+            raise ValueError("invalid Chat reasoning detail format")
+        if "index" in detail and (type(detail["index"]) is not int or detail["index"] < 0):
+            raise ValueError("invalid Chat reasoning detail index")
+
+
 def _validate_chat(request, model):
     fields = {"model", "messages", "tools", "tool_choice", "stream", "stream_options",
               "max_tokens", "max_completion_tokens", "temperature", "top_p",
@@ -719,8 +758,10 @@ def _validate_chat(request, model):
         if not isinstance(message, dict) or message.get("role") not in (
                 "system", "developer", "user", "assistant", "tool"):
             raise ValueError("invalid Chat message")
-        if message.keys() - {"role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content"}:
+        if message.keys() - {"role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content",
+                             "reasoning", "reasoning_text", "reasoning_opaque", "reasoning_details"}:
             raise ValueError("invalid Chat message fields")
+        _validate_chat_reasoning(message)
         content = message.get("content")
         if content is not None and not isinstance(content, str):
             if not isinstance(content, list) or any(

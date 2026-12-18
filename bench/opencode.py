@@ -10,18 +10,24 @@ _API_PATH = r"(?:/[A-Za-z0-9_-]+)*/v1"
 _TOOLS = ("shell", "read", "edit", "glob", "grep", "todowrite")
 
 
-def provider_config(model, base_url, egress_port):
+def provider_config(model, base_url, egress_port, variant=None):
     """固定版 OpenCode v2.5.1 のネイティブ設定を生成する。"""
     if not re.fullmatch(MODEL_ID_PATTERN, model):
         raise ValueError("--model must be an upstream model ID without a variant")
     if not re.fullmatch(rf"http://egress:{egress_port}{_API_PATH}", base_url):
         raise ValueError("OpenCode baseURL must point to the sandbox egress and end in /v1")
+    model_config = {"name": model}
+    if variant is not None:
+        if not isinstance(variant, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", variant):
+            raise ValueError("invalid --variant")
+        model_config["capabilities"] = {"reasoning": {"supported": True, "effort": [variant]}}
+        model_config["variants"] = [{"id": variant, "body": {"reasoning_effort": variant}}]
     return {
         "providers": {
             "bench": {
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {"baseURL": base_url, "apiKey": "bench-dummy"},
-                "models": {model: {"name": model}},
+                "models": {model: model_config},
             },
         },
         "update": "disable",
@@ -49,9 +55,7 @@ def provider_config(model, base_url, egress_port):
 
 def client_args(model, variant, api_path, egress_port):
     """固定版クライアントのコマンドと隔離環境設定を返す。"""
-    config = provider_config(model, f"http://egress:{egress_port}{api_path}", egress_port)
-    if variant is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", variant):
-        raise ValueError("invalid --variant")
+    config = provider_config(model, f"http://egress:{egress_port}{api_path}", egress_port, variant)
     selector = f"bench/{model}"
     if variant is not None:
         selector += f"#{variant}"

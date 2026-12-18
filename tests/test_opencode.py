@@ -153,6 +153,22 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(decide(config["policies"], "provider.use", "bench"), "allow")
         self.assertEqual(decide(config["policies"], "provider.use", "openai"), "deny")
 
+    def test_variant_config_uses_v251_capability_and_array_overlay(self):
+        for variant in ("high", "0.fast_v-2"):
+            with self.subTest(variant=variant):
+                flags, command = opencode.client_args("org/model", variant, "/v1", 18888)
+                config = json.loads(next(value.split("=", 1)[1] for value in flags
+                                         if value.startswith("OPENCODE_CONFIG_CONTENT=")))
+                self.assertEqual(config["providers"]["bench"]["models"]["org/model"], {
+                    "name": "org/model",
+                    "capabilities": {"reasoning": {"supported": True, "effort": [variant]}},
+                    "variants": [{"id": variant, "body": {"reasoning_effort": variant}}],
+                })
+                self.assertEqual(command[-1], "bench/org/model#" + variant)
+        for variant in ("", "bad variant", "high#other", {}, True):
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                opencode.provider_config("model", "http://egress:18888/v1", 18888, variant)
+
     def test_selector_preserves_model_punctuation_and_variant(self):
         _, command = opencode.client_args("org/model:tag+q4", "0.fast_v-2", "/v1", sandbox.EGRESS_PORT)
         self.assertEqual(command[-1], "bench/org/model:tag+q4#0.fast_v-2")
@@ -455,6 +471,69 @@ class ChatEgressTests(unittest.TestCase):
                 self.assertNotIn("partial", logs)
                 self.assertRegex(logs, r"chat metrics 1 (?:missing|0) 9 20 (?:org/model|served-model)")
                 self.assertTrue(b"".join(call.args[0] for call in client.sendall.call_args_list).endswith(data))
+
+    def reasoning_request(self, fields):
+        return {"model": "org/model", "messages": [
+            {"role": "user", "content": "Read a local file"},
+            {"role": "assistant", "content": None, **fields, "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {
+                    "name": "read", "arguments": '{"path":"file.txt"}'}}]},
+            {"role": "tool", "tool_call_id": "call-1", "content": "local text"},
+            {"role": "user", "content": "Continue"}]}
+
+    def test_multiturn_reasoning_survives_gateway_serialization(self):
+        details = [
+            {"type": "reasoning.text", "text": "think", "index": 0, "id": None,
+             "format": "fixture", "signature": "signed"},
+            {"type": "reasoning.summary", "summary": "summary"},
+            {"type": "reasoning.encrypted", "data": "opaque"},
+            {"type": "summary", "summary": "summary"},
+            {"type": "encrypted", "encrypted": "opaque"},
+        ]
+        fields = {"reasoning_details": details, "reasoning": "think",
+                  "reasoning_text": "think", "reasoning_opaque": "opaque",
+                  "reasoning_content": "think"}
+        for replay in ([{key: value} for key, value in fields.items()] + [fields,
+                       {"reasoning_details": []}, {"reasoning_text": ""}]):
+            with self.subTest(fields=replay):
+                body = self.reasoning_request(replay)
+                payload = json.dumps(body).encode()
+                sock = mock.Mock()
+                sock.recv.return_value = (b"POST /v1/chat/completions HTTP/1.1\r\n"
+                    b"Content-Length: %d\r\n\r\n" % len(payload) + payload)
+                wire, _ = egress._messages_request(
+                    sock, ("example.test", 443), "fixture", "bearer", 443,
+                    65536, "org/model", b"/v1/chat/completions")
+                forwarded = json.loads(wire.split(b"\r\n\r\n", 1)[1])
+                self.assertEqual(forwarded["messages"], body["messages"])
+
+    def test_reasoning_rejects_malformed_types_and_extra_fields(self):
+        malformed = [{key: value} for key in (
+            "reasoning", "reasoning_text", "reasoning_opaque", "reasoning_content")
+            for value in (None, 1, True, [], {})]
+        malformed += [{"reasoning_details": value} for value in (
+            None, "text", {}, [None], ["text"],
+            [{"type": []}], [{"type": "unknown"}],
+            [{"type": "reasoning.text", "text": {"url": "https://example.test"}}],
+            [{"type": "reasoning.encrypted"}],
+            [{"type": "reasoning.text", "index": True}],
+            [{"type": "reasoning.text", "index": -1}],
+            [{"type": "reasoning.text", "signature": []}],
+            [{"type": "reasoning.text", "format": None}],
+            [{"type": "reasoning.text", "id": 3}],
+            [{"type": "summary", "summary": "ok", "index": 0}],
+            [{"type": "reasoning.text", "text": "ok", "tool_calls": []}],
+        )]
+        for fields in malformed:
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                egress._validate_chat(self.reasoning_request(fields), "org/model")
+        for role in ("user", "system", "developer", "tool"):
+            for field, value in (("reasoning", "text"), ("reasoning_details", []),
+                                 ("reasoning_text", "text"), ("reasoning_opaque", "opaque")):
+                body = self.reasoning_request({field: value})
+                body["messages"][1]["role"] = role
+                with self.subTest(role=role, field=field), self.assertRaises(ValueError):
+                    egress._validate_chat(body, "org/model")
 
     def test_gateway_restricts_route_model_tools_and_shared_request_budget(self):
         def client(body, path="/api/v1/chat/completions", extra=""):
