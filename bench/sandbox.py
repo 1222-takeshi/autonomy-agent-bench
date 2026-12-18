@@ -16,10 +16,11 @@ import time
 from pathlib import Path
 
 if __package__:
-    from . import codex
+    from . import codex, opencode
     from .egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
 else:
     import codex
+    import opencode
     from egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
 
 
@@ -28,7 +29,7 @@ RULES_VERSION = 1
 EGRESS_PORT = 18888
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
 DUMMY_OAUTH_TOKEN = "sk-ant-oat01-bench-dummy"  # public-check: allow token
-CLIENTS = ("claude-code", "codex")
+CLIENTS = ("claude-code", "codex", "opencode")
 OPENAI_UPSTREAM = ("https", "api.openai.com", 443)
 CLIENT_AUTHS = ("api-key", "oauth")
 AGENT_TOOLS = ",".join(CLAUDE_TOOLS)
@@ -156,7 +157,7 @@ def parse_endpoint(url):
 
 def egress_argv(names, egress_image, egress_src, key_file, upstream,
                 auth_style="both", *, model, client="claude-code", reasoning_effort=None,
-                request_limit=None, rotate=False, redact_credential=False):
+                request_limit=None, rotate=False, redact_credential=False, api_path="/v1"):
     """Return the ``docker run`` argv for the egress gateway container.
 
     ``upstream`` is ``(scheme, host, port)``; the route flag is ``--https`` for
@@ -186,6 +187,8 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         if reasoning_effort not in codex.REASONING_EFFORTS:
             raise UsageError("invalid Codex reasoning effort")
         extra.extend(("--openai-model", model, "--reasoning-effort", reasoning_effort))
+    elif client == "opencode":
+        extra.extend(("--chat-model", model, "--chat-path", api_path + "/chat/completions"))
     else:
         extra.extend(("--anthropic-model", model))
     return [
@@ -208,7 +211,8 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
 
 def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
                memory="8g", cpus="4", client_auth="api-key", *,
-               client="claude-code", reasoning_effort=None, request_limit=None):
+               client="claude-code", reasoning_effort=None, request_limit=None,
+               variant=None, api_path="/v1"):
     """Return the ``docker run`` argv for the agent container."""
     if (not os.path.isabs(workspace)) or (not os.path.isabs(prompt_file)):
         raise UsageError("workspace and prompt file must be absolute")
@@ -228,10 +232,15 @@ def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
         command = codex.command(model, gateway + "/v1", reasoning_effort)
         environment = ["-e", "HOME=/home/bench", "-e", "CODEX_HOME=/home/bench/.codex",
                        "-e", "AAB_CODEX_TOKEN=" + DUMMY_KEY]
+    elif client == "opencode":
+        try:
+            environment, command = opencode.client_args(model, variant, api_path, EGRESS_PORT)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
     else:
         raise UsageError("unknown client")
     return [
-        "docker", "run", "--rm", "-i", "--name", names["agent"],
+        "docker", "run", "--rm", *(["-i"] if client != "opencode" else []), "--name", names["agent"],
         "--network", names["network"],
         "--user", "1000:1000", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
@@ -270,6 +279,8 @@ def parse_transcript(lines, client="claude-code"):
 
     Only top-level JSON object lines count; text inside a string is ignored.
     """
+    if client == "opencode":
+        return {"cache_read_input_tokens": None, **opencode.parse_transcript(lines)}
     usage = {key: None for key in USAGE_KEYS}
     usage["tool_calls"] = None if client == "codex" else 0
     usage["transcript_lines"] = 0
@@ -424,6 +435,31 @@ def _resolve_agent_image(agent_image, env):
 
 
 
+def _opencode_preflight(args, workspace, prompt_path, auth_style):
+    """Check OpenCode options before generating a prompt or starting Docker."""
+    if args.max_turns is not None or args.client_auth != "api-key" or args.max_requests is None:
+        raise UsageError("OpenCode requires --max-requests and API-key auth")
+    if auth_style not in AUTH_STYLES:
+        raise UsageError("invalid --auth-style")
+    for image in (args.agent_image.replace("{case}", "case"), args.egress_image):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*", image):
+            raise UsageError("invalid image reference")
+    for path in (workspace, str(prompt_path), args.key_file, str(_egress_src())):
+        if not os.path.isabs(path) or re.search(r'[,"\x00-\x1f\x7f]', path):
+            raise UsageError("bind paths must be absolute and safe for --mount")
+    key_path = Path(args.key_file).resolve()
+    workspace_path = Path(workspace).resolve()
+    if key_path == workspace_path or workspace_path in key_path.parents:
+        raise UsageError("OpenCode credentials must be outside the candidate workspace")
+    if (not re.fullmatch(r"[1-9][0-9]*[bBkKmMgG]?", args.memory)
+            or not re.fullmatch(r"(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)", args.cpus)):
+        raise UsageError("invalid --memory or --cpus")
+    try:
+        return parse_endpoint(args.endpoint)
+    except (UsageError, ValueError):
+        raise UsageError("--endpoint must be a fixed HTTP(S) origin") from None
+
+
 def _codex_credential(args, workspace):
     """Validate the caller-provisioned credential path without opening it."""
     path = Path(args.key_file)
@@ -462,7 +498,7 @@ def _inspect_image(docker, ref):
 
 
 def _client_version(docker, client, image):
-    binary = "codex" if client == "codex" else "claude"
+    binary = {"codex": "codex", "opencode": "opencode", "claude-code": "claude"}[client]
     try:
         result = docker(["docker", "run", "--rm", "--pull=never", "--network", "none",
                          "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
@@ -472,7 +508,8 @@ def _client_version(docker, client, image):
                                result.stdout.strip())
         if result.returncode == 0 and version:
             number = version[1]
-            if client != "codex" or number == codex.VERSION:
+            if ((client != "codex" or number == codex.VERSION)
+                    and (client != "opencode" or number == opencode.VERSION)):
                 return number
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -486,7 +523,7 @@ def saved_launcher(directory):
 def _snapshot_sources(directory, source_root=None):
     if source_root is None:
         source_root = Path(__file__).resolve().parent.parent
-    sources = ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+    sources = ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
                "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
     checksums = {}
     for relative in sources:
@@ -504,7 +541,7 @@ def _snapshot_sources(directory, source_root=None):
 def _manifest_path(client, env):
     if env.get("BENCH_SANDBOX_FILE"):
         return Path(env["BENCH_SANDBOX_FILE"]).resolve()
-    if client == "codex" and env.get("BENCH_USAGE_FILE"):
+    if client in ("codex", "opencode") and env.get("BENCH_USAGE_FILE"):
         return Path(env["BENCH_USAGE_FILE"]).resolve().with_name("sandbox.json")
     return None
 
@@ -547,11 +584,15 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         raise UsageError("key file must be a regular file with mode 600")
     upstream = parse_endpoint(args.endpoint)
     prompt_path = Path(usage_file).with_name("prompt.md")
+    if client == "opencode":
+        _opencode_preflight(args, workspace, prompt_path, args.auth_style)
     request_limit = getattr(args, "max_requests", None)
     if request_limit is not None:
         _parse_decimal_int(str(request_limit), "max_requests")
     egress_options = {"request_limit": request_limit, "model": args.model, "client": client,
                       "reasoning_effort": effort}
+    if client == "opencode":
+        egress_options["api_path"] = args.api_path or "/v1"
     if client == "codex":
         if upstream != OPENAI_UPSTREAM or args.auth_style != "bearer":
             raise UsageError("Codex requires https://api.openai.com with bearer auth")
@@ -572,7 +613,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     agent_command = agent_argv(
         names_obj, agent_ref, workspace, str(prompt_path), args.model,
         args.max_turns, args.memory, args.cpus, client_auth,
-        client=client, reasoning_effort=effort, request_limit=request_limit)
+        client=client, reasoning_effort=effort, request_limit=request_limit,
+        variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1")
     prompt = rules_text(editable_paths, wall_seconds, tool_calls)
     if manifest_file:
         output_limit = env.get("BENCH_OUTPUT_TOKENS")
@@ -589,7 +631,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         agent_command = agent_argv(
             names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
             args.max_turns, args.memory, args.cpus, client_auth,
-            client=client, reasoning_effort=effort, request_limit=request_limit)
+            client=client, reasoning_effort=effort, request_limit=request_limit,
+            variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1")
         evidence.update({
             "client_version": version,
             "agent_image": agent_image, "egress_image": egress_image,
@@ -656,7 +699,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                     # egress を止めてから読み、集計後に別の上流試行が始まるのを防ぐ。
                     name = names_obj["egress"]
                     if _docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0:
-                        prefix = "responses" if client == "codex" else "messages"
+                        prefix = {"codex": "responses", "opencode": "chat", "claude-code": "messages"}[client]
                         metrics, metrics_complete, observed = _egress_metrics(docker, name, prefix)
             finally:
                 cleanup_verified = cleanup(docker, names_obj)
@@ -685,8 +728,9 @@ def _egress_metrics(docker, name, prefix):
     opened = observed = 0
     lines = ((result.stdout or "") + "\n" + (getattr(result, "stderr", None) or "")).splitlines()
     count_pattern = r"(missing|[0-9]{1,12})"
+    model_pattern = opencode.MODEL_ID_PATTERN if prefix == "chat" else MODEL_ID_PATTERN
     generation = re.compile(prefix + r" metrics( partial)? ([0-9]{1,12}) "
-                            + " ".join([count_pattern] * 3) + rf" (-|{MODEL_ID_PATTERN})")
+                            + " ".join([count_pattern] * 3) + rf" (-|{model_pattern})")
     for line in lines:
         if line == prefix + " metrics started":
             opened += 1
@@ -747,9 +791,15 @@ def _write_usage(usage_file, transcript, client="claude-code", metrics=(), *,
         doc["tool_calls"] = sum(item["tool_calls"] for item in metrics)
     elif observed or generations:
         doc["tool_calls_observed"] = observed
-    cached = [item["cache_read_input_tokens"] for item in generations]
-    if not metrics_complete or None in cached or sum(cached) != doc["cache_read_input_tokens"]:
-        doc["cache_read_input_tokens"] = None
+    cached = [item.get("cache_read_input_tokens") for item in generations]
+    transcript_cached = doc["cache_read_input_tokens"]
+    doc["cache_read_input_tokens"] = None
+    if metrics_complete and all(type(count) is int and count >= 0 for count in cached):
+        total_cached = sum(cached)
+        # OpenCode が transcript に値を出さない場合も、完全な egress 実測値を保持する。
+        if (total_cached == transcript_cached
+                or (client == "opencode" and transcript_cached is None)):
+            doc["cache_read_input_tokens"] = total_cached
     doc["schema_version"] = SCHEMA_VERSION
     doc["source"] = "transcript+egress"
     doc["client"] = client
@@ -774,6 +824,8 @@ def main(argv=None):
         prog="python3 -m bench.sandbox",
         description="Isolate a model run inside a private Docker network.")
     parser.add_argument("--client", choices=CLIENTS, default="claude-code")
+    parser.add_argument("--variant")
+    parser.add_argument("--api-path")
     parser.add_argument("--reasoning-effort", choices=codex.REASONING_EFFORTS)
     parser.add_argument("--agent-image", required=True,
                         help="Agent image, e.g. aab/agent-claude:{case}. The "
@@ -795,6 +847,11 @@ def main(argv=None):
     try:
         argv = sys.argv[1:] if argv is None else argv
         args = parser.parse_args(argv)
+        if args.client != "opencode" and (args.variant is not None or args.api_path is not None):
+            parser.error("--variant and --api-path require OpenCode")
+        if args.client == "opencode" and not any(
+                arg == "--auth-style" or arg.startswith("--auth-style=") for arg in argv):
+            args.auth_style = "bearer"
         manifest = _manifest_path(args.client, os.environ)
         if manifest is not None:
             launcher = saved_launcher(manifest.parent)

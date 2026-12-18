@@ -20,7 +20,6 @@ import socketserver
 import stat
 import sys
 import threading
-import time
 from pathlib import Path
 
 DEFAULT_IDLE_TIMEOUT = 600
@@ -519,6 +518,10 @@ class _StreamMetrics:
                 if len(self.data) > MAX_PAYLOAD_BYTES:
                     self.close()
             elif not line and self.data:
+                if self.prefix == "chat" and self.data.strip() == b"[DONE]":
+                    self.done = True
+                    self.close()
+                    return
                 try:
                     event = json.loads(self.data)
                 except (ValueError, RecursionError):
@@ -540,7 +543,8 @@ class _StreamMetrics:
 
     def _record(self, cached, output, input_tokens, *, partial=False):
         model = self.model
-        if not isinstance(model, str) or not re.fullmatch(MODEL_ID_PATTERN, model):
+        pattern = r"[A-Za-z0-9][A-Za-z0-9._:+/-]{0,255}" if self.prefix == "chat" else MODEL_ID_PATTERN
+        if not isinstance(model, str) or not re.fullmatch(pattern, model):
             model = "-"
         _write_log("%s metrics%s %d %s %s %s %s\n" % (
             self.prefix, " partial" if partial else "", len(self.calls),
@@ -698,6 +702,160 @@ class _MessagesMetrics(_StreamMetrics):
             self._record(self.cached, self.output, self.input_tokens, partial=True)
 
 
+CHAT_TOOLS = ("shell", "read", "edit", "write", "patch", "glob", "grep", "todowrite")
+
+
+def _validate_chat_reasoning(message):
+    fields = {"reasoning_content", "reasoning", "reasoning_text", "reasoning_opaque", "reasoning_details"}
+    present = fields & message.keys()
+    if present and message["role"] != "assistant":
+        raise ValueError("reasoning requires an assistant message")
+    for field in present - {"reasoning_details"}:
+        if not isinstance(message[field], str):
+            raise ValueError("invalid Chat reasoning text")
+    if "reasoning_details" not in present:
+        return
+    details = message["reasoning_details"]
+    if not isinstance(details, list):
+        raise ValueError("invalid Chat reasoning details")
+    for detail in details:
+        if not isinstance(detail, dict):
+            raise ValueError("invalid Chat reasoning detail")
+        kind = detail.get("type")
+        payloads = {"reasoning.text": "text", "reasoning.summary": "summary",
+                    "reasoning.encrypted": "data", "summary": "summary", "encrypted": "encrypted"}
+        if not isinstance(kind, str) or kind not in payloads:
+            raise ValueError("invalid Chat reasoning detail type")
+        payload = payloads[kind]
+        common = {"id", "format", "index", "signature"} if kind.startswith("reasoning.") else set()
+        if detail.keys() - {"type", payload} - common:
+            raise ValueError("invalid Chat reasoning detail fields")
+        if payload in detail:
+            if not isinstance(detail[payload], str):
+                raise ValueError("invalid Chat reasoning detail text")
+        elif kind not in ("reasoning.text", "reasoning.summary"):
+            raise ValueError("missing Chat reasoning detail text")
+        for field in ("id", "signature"):
+            if field in detail and detail[field] is not None and not isinstance(detail[field], str):
+                raise ValueError("invalid Chat reasoning detail identifier")
+        if "format" in detail and not isinstance(detail["format"], str):
+            raise ValueError("invalid Chat reasoning detail format")
+        if "index" in detail and (type(detail["index"]) is not int or detail["index"] < 0):
+            raise ValueError("invalid Chat reasoning detail index")
+
+
+def _validate_chat(request, model):
+    fields = {"model", "messages", "tools", "tool_choice", "stream", "stream_options",
+              "max_tokens", "max_completion_tokens", "temperature", "top_p",
+              "stop", "seed", "presence_penalty", "frequency_penalty", "parallel_tool_calls",
+              "reasoning_effort"}
+    if (not isinstance(request, dict) or request.keys() - fields
+            or request.get("model") != model
+            or not isinstance(request.get("messages"), list)
+            or type(request.get("stream", False)) is not bool):
+        raise ValueError("invalid Chat request")
+    for message in request["messages"]:
+        if not isinstance(message, dict) or message.get("role") not in (
+                "system", "developer", "user", "assistant", "tool"):
+            raise ValueError("invalid Chat message")
+        if message.keys() - {"role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content",
+                             "reasoning", "reasoning_text", "reasoning_opaque", "reasoning_details"}:
+            raise ValueError("invalid Chat message fields")
+        _validate_chat_reasoning(message)
+        content = message.get("content")
+        if content is not None and not isinstance(content, str):
+            if not isinstance(content, list) or any(
+                    not isinstance(part, dict) or part.get("type") != "text"
+                    or not isinstance(part.get("text"), str) for part in content):
+                raise ValueError("nonlocal Chat input")
+    tools = request.get("tools", [])
+    if not isinstance(tools, list) or any(
+            not isinstance(tool, dict) or tool.get("type") != "function"
+            or not isinstance(tool.get("function"), dict)
+            or tool["function"].get("name") not in CHAT_TOOLS for tool in tools):
+        raise ValueError("invalid Chat tools")
+
+
+class _ChatMetrics(_StreamMetrics):
+    prefix = "chat"
+
+    def __init__(self):
+        super().__init__()
+        self.indices = set()
+        self.done = False
+        self.completed = False
+        self.usage = None
+        self.invalid = False
+
+    def _event(self, event):
+        if not isinstance(event.get("model"), str):
+            self.invalid = True
+        elif self.model not in (None, event["model"]):
+            self.invalid = True
+        else:
+            self.model = event["model"]
+        choices = event.get("choices")
+        if not isinstance(choices, list):
+            self.invalid = True
+            return
+        for choice in choices:
+            if not isinstance(choice, dict) or choice.get("index") != 0 or self.completed:
+                self.invalid = True
+                continue
+            delta = choice.get("delta", {})
+            if not isinstance(delta, dict):
+                self.invalid = True
+                continue
+            calls = delta.get("tool_calls", [])
+            if not isinstance(calls, list):
+                self.invalid = True
+                continue
+            for call in calls:
+                if not isinstance(call, dict) or type(call.get("index")) is not int or call["index"] < 0:
+                    self.invalid = True
+                    continue
+                index = call["index"]
+                if index not in self.indices:
+                    self.indices.add(index)
+                    self._call(str(index))
+            if choice.get("finish_reason") is not None:
+                self.completed = choice["finish_reason"] in ("stop", "tool_calls")
+                self.invalid |= not self.completed
+        if event.get("usage") is not None:
+            if self.usage is not None or not self.completed or not isinstance(event["usage"], dict):
+                self.invalid = True
+            self.usage = event["usage"]
+
+    def close(self):
+        if not self.finished:
+            usage = self.usage if isinstance(self.usage, dict) else {}
+            details = usage.get("prompt_tokens_details")
+            cached = details.get("cached_tokens") if isinstance(details, dict) else None
+            self._record(cached, usage.get("completion_tokens"), usage.get("prompt_tokens"),
+                         partial=self.invalid or not self.completed or not self.done or self.usage is None)
+
+    def message(self, doc):
+        if not isinstance(doc, dict):
+            self.invalid = True
+            return
+        choices = doc.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1:
+            self.invalid = True
+            return
+        choice = choices[0]
+        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+            self.invalid = True
+            return
+        delta = dict(choice["message"])
+        calls = delta.get("tool_calls", [])
+        if not isinstance(calls, list) or any(not isinstance(call, dict) for call in calls):
+            self.invalid = True
+            return
+        self.done = True
+        delta["tool_calls"] = [dict(call, index=i) for i, call in enumerate(calls)]
+        self._event({**doc, "choices": [{**choice, "delta": delta}]})
+
+
 def _messages_content(content, block_types):
     return isinstance(content, str) or (
         isinstance(content, list) and all(
@@ -746,7 +904,7 @@ def _reject_json_constant(_value):
     raise ValueError("invalid Messages JSON constant")
 
 
-def _messages_request(client, upstream, key, auth_style, default_port, max_head_bytes, model):
+def _messages_request(client, upstream, key, auth_style, default_port, max_head_bytes, model, chat_path=None):
     head, body = read_head(client, max_head_bytes + CHUNK_SIZE)
     if len(head) > max_head_bytes:
         raise ValueError("Messages headers too large")
@@ -754,7 +912,7 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
     line, raw_headers = head.split(b"\r\n", 1)
     method, target, version = line.split(b" ")
     path = target.partition(b"?")[0]
-    if (method != b"POST" or path not in (MESSAGES_PATH, COUNT_TOKENS_PATH)
+    if (method != b"POST" or path not in ((chat_path,) if chat_path else (MESSAGES_PATH, COUNT_TOKENS_PATH))
             or not re.fullmatch(rb"[!-~]+", target)
             or version not in (b"HTTP/1.0", b"HTTP/1.1")):
         raise ValueError("invalid Messages route")
@@ -773,7 +931,16 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
         raise ValueError("incomplete Messages body")
     request = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object,
                          parse_constant=_reject_json_constant)
-    _validate_messages(request, model)
+    if chat_path:
+        _validate_chat(request, model)
+        if request.get("stream"):
+            request["stream_options"] = {"include_usage": True}
+            body = json.dumps(request).encode("utf-8")
+            raw_headers = b"\r\n".join(field for field in raw_headers.split(b"\r\n")
+                                         if not field.lower().startswith(b"content-length:"))
+            raw_headers = b"Content-Length: %d\r\n" % len(body) + raw_headers
+    else:
+        _validate_messages(request, model)
     # CLI が生成した本文を保ち、レスポンスは圧縮なしで取得する。
     headers = [field for field in raw_headers.rstrip(b"\r\n").split(b"\r\n")
                if not field.lower().startswith(b"accept-encoding:")]
@@ -781,19 +948,19 @@ def _messages_request(client, upstream, key, auth_style, default_port, max_head_
 
 
 def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
-                      auth_style, default_port, budget, *, model):
+                      auth_style, default_port, budget, *, model, chat_path=None):
     def handle(client):
         try:
             request, path = _messages_request(
-                client, upstream, key, auth_style, default_port, max_head_bytes, model)
+                client, upstream, key, auth_style, default_port, max_head_bytes, model, chat_path)
         except (ValueError, OSError, http.client.HTTPException, RecursionError):
             _respond(client, BAD_REQUEST)
             return
         if not budget.admit():
             _respond(client, BUDGET_EXHAUSTED)
             return
-        _write_log("messages metrics started\n")
-        metrics = _MessagesMetrics()
+        _write_log(("chat" if chat_path else "messages") + " metrics started\n")
+        metrics = _ChatMetrics() if chat_path else _MessagesMetrics()
         count_tokens = path == COUNT_TOKENS_PATH
         if count_tokens:
             # 照会は成否にかかわらず生成を伴わず、上流試行数には含める。
@@ -814,7 +981,7 @@ def _messages_handler(upstream, key, idle_timeout, max_head_bytes, connect,
                         return
                     if response.getheader("Content-Encoding", "identity").lower() != "identity":
                         raise ValueError("unsupported Messages response encoding")
-                    if content_type == "text/event-stream" and path == MESSAGES_PATH:
+                    if content_type == "text/event-stream" and path == (chat_path or MESSAGES_PATH):
                         streaming = True
                         client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
                         while chunk := response.read1(CHUNK_SIZE):
@@ -1074,6 +1241,8 @@ def main(argv=None):
     parser.add_argument("--openai-model")
     parser.add_argument("--reasoning-effort")
     parser.add_argument("--anthropic-model")
+    parser.add_argument("--chat-model")
+    parser.add_argument("--chat-path", default="/v1/chat/completions")
     parser.add_argument("--request-limit", type=int)
     parser.add_argument("--key-file", default=None)
     parser.add_argument("--idle-timeout", type=int, default=DEFAULT_IDLE_TIMEOUT)
@@ -1110,8 +1279,13 @@ def main(argv=None):
         if args.request_limit is not None and (args.request_limit < 1 or tcp_routes):
             raise UsageError("request limit must be positive and only applies to HTTP routes")
         if any(model is not None and not model.strip()
-               for model in (args.openai_model, args.anthropic_model)):
+               for model in (args.openai_model, args.anthropic_model, args.chat_model)):
             raise UsageError("model must not be empty")
+        if args.chat_model:
+            if (args.openai_model or args.anthropic_model or args.request_limit is None
+                    or tcp_routes or len(http_routes) + len(https_routes) != 1
+                    or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/v1/chat/completions", args.chat_path)):
+                raise UsageError("Chat requires one fixed route, path and request limit")
         if args.openai_model:
             if (http_routes or tcp_routes or len(https_routes) != 1
                     or https_routes[0][1:] != ("api.openai.com", 443)
@@ -1126,7 +1300,7 @@ def main(argv=None):
     except UsageError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
-    budget = _AttemptBudget(args.request_limit) if args.openai_model or args.anthropic_model else None
+    budget = _AttemptBudget(args.request_limit) if args.openai_model or args.anthropic_model or args.chat_model else None
     try:
         if args.openai_model:
             handler = _responses_handler(args.openai_model, args.key_file, args.request_limit,
@@ -1135,15 +1309,16 @@ def main(argv=None):
             servers = [_serve(args.bind, https_routes[0], True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, "bearer",
                               443, "responses", request_handler=handler)]
-        elif args.anthropic_model:
+        elif args.anthropic_model or args.chat_model:
             route, = http_routes + https_routes
             connect = tls_connector(args.ca_file) if https_routes else socket.create_connection
             handler = _messages_handler(route[1:], key, args.idle_timeout, args.max_head_bytes,
                                         connect, args.auth_style, 443 if https_routes else None, budget,
-                                        model=args.anthropic_model)
+                                        model=args.chat_model or args.anthropic_model,
+                                        chat_path=args.chat_path.encode("ascii") if args.chat_model else None)
             servers = [_serve(args.bind, route, True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, args.auth_style,
-                              None, "messages", request_handler=handler)]
+                              None, "chat" if args.chat_model else "messages", request_handler=handler)]
         else:
             servers = start(args.bind, http_routes, tcp_routes, key,
                             args.idle_timeout, args.max_head_bytes,

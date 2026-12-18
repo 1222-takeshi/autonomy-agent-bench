@@ -114,3 +114,30 @@ container の中のファイルからは書き換えられない。
 - 出力トークン数には上流 API が報告した値を使う。
 - **endpoint は信頼が前提。** Claude Code の中継は上流応答をそのまま返し、Codex の中継は固定の OpenAI Responses からの成功 SSE を返す。いずれも認証ヘッダーを応答に含めない上流を前提とする。
 - **採点の限界は残る。** agent はビルドとテストを `/work` で自由に実行できる。採点は bundle を展開し直した workspace で別に行うため、`/work` の生成物は採点に入らない。採点器そのものの限界は [verify.md](verify.md#限界) を参照。
+
+
+## OpenCode 2.5.1
+
+`--client opencode --max-requests <回数>` で OpenAI-compatible Chat Completions を利用する。
+`--model` は上流のモデル ID（llama.cpp では公開した alias）、`--endpoint` は固定 HTTP(S) origin、
+`--api-path` は `/v1`（既定）または `/api/v1` 等を指定する。`--variant` はモデル選択子の末尾に付く。
+OpenCode 2.5.1 を含む候補イメージを指定し、保存ランチャーが実行前に版と image ID を確認する。
+`--max-turns` と OAuth 認証はこの経路では使用できない。認証の既定は bearer。
+
+設定は固定タグの公式定義を確認した。
+[Config.Info](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config.ts)、
+[Permission.Rule](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/permission.ts)、
+[Config.Provider](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/provider.ts)、
+[Config.Policy](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/policy.ts)
+に合わせ、`update: "disable"` と `permissions` の順序付き rule 配列を生成する。
+最後に一致する権限が適用されるため、全拒否の後に shell/read/edit/glob/grep/todowrite と
+一時ディレクトリへのアクセスを許可する。Web取得・検索、MCP、subagent、未知のツールは拒否する。
+`policies` でも provider とツールの許可リストを固定する。`autoupdate`、`permission`、
+`enabled_providers` は使用しない。
+
+main と同じ共有リクエスト上限・内部ネットワーク・保存ソース・撤去確認を使用する。
+egress の Chat Completions 経路はモデル、入力種別、ツールとパスを検査し、ストリームには
+`stream_options.include_usage` を付ける。トークン数と model-emitted tool call 数は上流応答から集計し、
+usage は現在の **schema v4 / source=transcript+egress** として保存する（旧 v1/v2 に下げない）。
+ストリームの終了・usage・全試行の対応を確認できない場合は、transcript の自己申告で補完せず、
+採点を停止する。エンドポイントが使用量を返さない構成も採点対象にできない。

@@ -1,12 +1,10 @@
 import contextlib
-import copy
 import datetime
 import hashlib
 import io
 import json
 import os
 import platform
-import re
 import shutil
 import sys
 import tarfile
@@ -19,7 +17,6 @@ from unittest import mock
 import bench.catalog as catalog
 import bench.run as run
 import bench.verify as verify
-import bench.workspace as workspace
 
 REAL_CATALOG = Path(__file__).resolve().parents[1] / "cases" / "catalog.json"
 IMAGE_ID = "sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407"
@@ -45,17 +42,18 @@ elif mode.startswith("sandbox_"):
     fix()
     print('{"type":"turn.completed","usage":{"cached_input_tokens":17}}')
     with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
-        tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget") else 2
+        tool_calls = None if mode in ("sandbox_incomplete", "sandbox_budget", "sandbox_opencode_incomplete") else 2
         usage = {"client": "codex", "cache_read_input_tokens": 17,
-                 "schema_version": 3 if mode == "sandbox_old_metrics" else 4,
+                 "schema_version": 3 if mode in ("sandbox_old_metrics", "sandbox_opencode_old_metrics") else 4,
                  "output_tokens": 5, "tool_calls": tool_calls,
-                 "source": "transcript" if mode == "sandbox_legacy" else "transcript+egress"}
+                 "source": "transcript" if mode in ("sandbox_legacy", "sandbox_opencode_legacy") else "transcript+egress"}
         if tool_calls is None:
             usage["tool_calls_observed"] = 11 if mode == "sandbox_budget" else 2
         if mode.startswith("sandbox_output"):
             usage["output_tokens"] = 1001 if mode == "sandbox_output_exceeded" else None
         json.dump(usage, file)
-    client = "claude-code" if mode == "sandbox_claude_missing" else "codex"
+    client = ("opencode" if mode.startswith("sandbox_opencode") else
+              "claude-code" if mode == "sandbox_claude_missing" else "codex")
     if client == "claude-code":
         with open(os.environ["BENCH_USAGE_FILE"], "w") as file:
             json.dump({"client": client, "source": "transcript",
@@ -414,7 +412,7 @@ class CliOutcomes(RunnerCase):
                                         "--key-file=fixture-credential-path"])
                 original = Path(run.sandbox_launcher.__file__).resolve().parent
                 self.assertEqual(cwd, original.parent)
-                for filename in ("sandbox.py", "codex.py", "egress.py"):
+                for filename in ("sandbox.py", "codex.py", "opencode.py", "egress.py"):
                     self.assertEqual((sandbox_script.parent / filename).read_bytes(),
                                      (original / filename).read_bytes())
                 self.assertEqual(Path(env["BENCH_WORKSPACE"]), self.run_dir / "workspace")
@@ -429,7 +427,7 @@ class CliOutcomes(RunnerCase):
     def test_saved_launcher_and_adapter_execute_after_checkout_changes(self):
         repo = self.tmp / "checkout"
         source = Path(run.sandbox_launcher.__file__).resolve()
-        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
                          "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
             dest = repo / filename
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -440,7 +438,7 @@ class CliOutcomes(RunnerCase):
             argv, cwd, is_sandbox = run._agent_command(
                 ["python3", "-m", "bench.sandbox", "--help"], work)
         self.assertTrue(is_sandbox)
-        for filename in ("sandbox.py", "codex.py", "egress.py"):
+        for filename in ("sandbox.py", "codex.py", "opencode.py", "egress.py"):
             (repo / "bench" / filename).write_text('raise RuntimeError("changed checkout")\n')
         result = run.subprocess.run(argv, cwd=cwd, env={"PYTHONPATH": str(repo / "bench")},
                                     capture_output=True, text=True, timeout=5)
@@ -450,7 +448,7 @@ class CliOutcomes(RunnerCase):
     def test_rerun_uses_the_launcher_saved_by_the_original_attempt(self):
         repo = Path(run.sandbox_launcher.__file__).resolve().parents[1]
         original_checkout = self.tmp / "original-checkout"
-        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/egress.py",
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
                          "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
             dest = original_checkout / filename
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -548,6 +546,13 @@ class CliOutcomes(RunnerCase):
         self.assertFalse((self.run_dir / "grading").exists())
         self.assertFalse(self.verify_called())
 
+    def test_opencode_complete_egress_contract_is_graded(self):
+        self.assertEqual(self.cli("sandbox_opencode_complete", run_id="opencode-complete"), 0)
+        record = self.record()
+        self.assertEqual(record["status_reason"], "graded")
+        self.assertTrue(record["graded"])
+        self.assertTrue(self.verify_called())
+
     def test_incomplete_budget_metrics_are_ungraded_but_preserve_violations(self):
         for mode, code, status, reason, exceeded in (
             ("sandbox_budget", 1, "task_fail", "budget_exceeded:tool_calls", ["tool_calls"]),
@@ -556,6 +561,9 @@ class CliOutcomes(RunnerCase):
             ("sandbox_output_missing", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_claude_missing", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_legacy", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_opencode_legacy", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_opencode_old_metrics", 3, "infra_error", "budget_metrics_missing", []),
+            ("sandbox_opencode_incomplete", 3, "infra_error", "budget_metrics_missing", []),
             ("sandbox_old_metrics", 3, "infra_error", "budget_metrics_missing", []),
         ):
             with self.subTest(mode=mode):
