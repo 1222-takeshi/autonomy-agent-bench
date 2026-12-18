@@ -500,11 +500,14 @@ def _inspect_image(docker, ref):
 def _client_version(docker, client, image):
     binary = {"codex": "codex", "opencode": "opencode", "claude-code": "claude"}[client]
     try:
+        extra_mounts = (("--tmpfs", "/home/bench:rw,size=64m,uid=1000,gid=1000,mode=0700")
+                        if client == "opencode" else ())
         result = docker(["docker", "run", "--rm", "--pull=never", "--network", "none",
                          "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
-                         "--security-opt", "no-new-privileges", *CLEAR_PROXY_ENV, "--entrypoint", binary,
+                         "--security-opt", "no-new-privileges", *extra_mounts,
+                         *CLEAR_PROXY_ENV, "--entrypoint", binary,
                          image, "--version"], capture_output=True, text=True, timeout=30)
-        version = re.fullmatch(r"(?:codex-cli )?([0-9]+\.[0-9]+\.[0-9]+)(?: \(Claude Code\))?",
+        version = re.fullmatch(r"(?:codex-cli |opencode v)?([0-9]+\.[0-9]+\.[0-9]+)(?: \(Claude Code\))?",
                                result.stdout.strip())
         if result.returncode == 0 and version:
             number = version[1]

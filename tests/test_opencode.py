@@ -124,17 +124,17 @@ class ConfigTests(unittest.TestCase):
         # 公式 v2.5.1 packages/schema/src/{config,permission}.ts の使用部分を検証する。
         config = opencode.provider_config("model", "http://egress:18888/v1", 18888)
         self.assertEqual(set(config), {"providers", "update", "share", "mcp", "permissions",
-                                       "policies", "automations", "warming"})
+                                       "plugins", "automations", "warming"})
+        self.assertEqual(config["plugins"], ["-opencode.tools"])
         self.assertIn(config["update"], ("disable", "notify", "auto"))
         self.assertIs(config["automations"], False)
         self.assertIs(config["warming"], False)
         self.assertEqual(config["mcp"], {"servers": {}})
-        for key in ("permissions", "policies"):
-            self.assertIsInstance(config[key], list)
-            for rule in config[key]:
-                self.assertEqual(set(rule), {"action", "resource", "effect"})
-                self.assertTrue(all(isinstance(value, str) for value in rule.values()))
-                self.assertIn(rule["effect"], ("allow", "deny", "ask"))
+        self.assertIsInstance(config["permissions"], list)
+        for rule in config["permissions"]:
+            self.assertEqual(set(rule), {"action", "resource", "effect"})
+            self.assertTrue(all(isinstance(value, str) for value in rule.values()))
+            self.assertIn(rule["effect"], ("allow", "deny", "ask"))
 
         def decide(rules, action, resource):
             result = "ask"
@@ -147,11 +147,8 @@ class ConfigTests(unittest.TestCase):
         for tool in ("shell", "read", "edit", "glob", "grep", "todowrite"):
             self.assertEqual(decide(config["permissions"], tool, "anything"), "allow")
         for tool in ("webfetch", "websearch", "subagent", "execute", "question", "skill",
-                     "generate_image", "unknown", "some_mcp_tool"):
+                     "generate_image", "unknown", "some_mcp_tool", "opencode_worktree_remove"):
             self.assertEqual(decide(config["permissions"], tool, "anything"), "deny")
-            self.assertEqual(decide(config["policies"], "tool.use", tool + ":anything"), "deny")
-        self.assertEqual(decide(config["policies"], "provider.use", "bench"), "allow")
-        self.assertEqual(decide(config["policies"], "provider.use", "openai"), "deny")
 
     def test_variant_config_uses_v251_capability_and_array_overlay(self):
         for variant in ("high", "0.fast_v-2"):
@@ -571,3 +568,32 @@ class ChatEgressTests(unittest.TestCase):
         self.assertEqual(json.loads(payload)["stream_options"], {"include_usage": True})
         self.assertIn(b"Content-Length: " + str(len(payload)).encode(), head)
         self.assertIn(b"Authorization: Bearer fixture", head)
+
+
+class RealContainerCompatTests(unittest.TestCase):
+    def test_client_version_accepts_opencode_v_prefix_and_mounts_home_tmpfs(self):
+        import subprocess
+        seen = []
+        def fake_docker(argv, **_kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="opencode v2.5.1\n", stderr="")
+        self.assertEqual(sandbox._client_version(fake_docker, "opencode", "aab/agent-opencode:alg-001"), "2.5.1")
+        self.assertIn("--tmpfs", seen[0])
+        self.assertTrue(any(arg.startswith("/home/bench:rw,") for arg in seen[0]))
+
+    def test_egress_validate_chat_rejects_opencode_worktree_remove_schema(self):
+        req = {
+            "model": "DeepSeek-V4.1-Flash-1214",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+            "tools": [{"type": "function", "function": {"name": "opencode_worktree_remove"}}],
+        }
+        with self.assertRaises(ValueError):
+            egress._validate_chat(req, "DeepSeek-V4.1-Flash-1214")
+
+    def test_client_args_disable_builtin_opencode_tools_plugin(self):
+        flags, _ = opencode.client_args("fixture", None, "/v1", 18888)
+        config = json.loads(next(value.split("=", 1)[1] for value in flags
+                                 if value.startswith("OPENCODE_CONFIG_CONTENT=")))
+        self.assertEqual(config["plugins"], ["-opencode.tools"])
+        self.assertNotIn("policies", config)
