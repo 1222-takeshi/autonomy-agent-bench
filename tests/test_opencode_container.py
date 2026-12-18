@@ -5,6 +5,7 @@
 import json
 import shutil
 import subprocess
+import os
 import unittest
 
 from bench import opencode, sandbox
@@ -36,7 +37,15 @@ git("-C", str(target), "add", "sentinel")
 git("-C", str(target), "-c", "user.name=Test", "-c",
     "user.email=test@example.invalid", "commit", "-m", "sentinel")
 requests = []
-called = False
+step = 0
+checks = [
+    ("shell", {"command": "printf original > /tmp/repository/existing.txt"}),
+    ("read", {"path": "/tmp/repository/existing.txt"}),
+    ("edit", {"path": "/tmp/repository/existing.txt", "oldString": "original",
+              "newString": "edited"}),
+    ("write", {"path": "/tmp/repository/new.txt", "content": "created"}),
+    ("opencode_worktree_remove", {"directory": str(target)}),
+]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -44,11 +53,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        global called
+        global step
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         requests.append(body)
-        if body.get("tools") and not called:
-            called = True
+        if body.get("tools") and step == 0:
             projects = subprocess.check_output(
                 ["opencode", "--standalone", "api", "GET", "/api/project"], text=True)
             print("PROJECTS=" + projects, flush=True)
@@ -57,10 +65,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "/api/worktree/refresh", "--data",
                             json.dumps({"projectID": project_id})], check=True,
                            capture_output=True, text=True)
+        if body.get("tools") and step < len(checks):
+            name, arguments = checks[step]
+            step += 1
             message = {"role": "assistant", "content": None, "tool_calls": [{
-                "index": 0, "id": "remove-victim", "type": "function", "function": {
-                    "name": "opencode_worktree_remove",
-                    "arguments": json.dumps({"directory": str(target)})}}]}
+                "index": 0, "id": "check-%d" % step, "type": "function", "function": {
+                    "name": name, "arguments": json.dumps(arguments)}}]}
             reason = "tool_calls"
         else:
             message = {"role": "assistant", "content": "Finished."}
@@ -98,22 +108,33 @@ print("RESULT=" + json.dumps({"returncode": result.returncode, "stdout": result.
       "stderr": result.stderr, "requests": requests,
       "exists": target.is_dir(),
       "sentinel": (target / "sentinel").read_text() if (target / "sentinel").exists() else None,
-      "worktrees": subprocess.check_output(["git", "worktree", "list", "--porcelain"], text=True)}))
+      "worktrees": subprocess.check_output(["git", "worktree", "list", "--porcelain"], text=True),
+      "existing": Path("/tmp/repository/existing.txt").read_text()
+      if Path("/tmp/repository/existing.txt").exists() else None,
+      "created": Path("/tmp/repository/new.txt").read_text()
+      if Path("/tmp/repository/new.txt").exists() else None,
+      "version": subprocess.check_output(["opencode", "--version"], text=True).strip()}))
 '''
 
 
 class RealContainerPermissionTests(unittest.TestCase):
+    def _skip_or_fail(self, reason):
+        # AAB_REQUIRE_OPENCODE_CONTAINER=1 のときは skip ではなく失敗にする。
+        if os.environ.get("AAB_REQUIRE_OPENCODE_CONTAINER") == "1":
+            self.fail(reason)
+        self.skipTest(reason)
+
     def test_worktree_remove_is_denied_under_auto(self):
         if shutil.which("docker") is None:
-            self.skipTest("docker is unavailable")
+            self._skip_or_fail("docker is unavailable")
         image = "aab/agent-opencode:alg-001"
         try:
             inspected = subprocess.run(["docker", "image", "inspect", image],
                                        capture_output=True, text=True, timeout=20)
         except (OSError, subprocess.TimeoutExpired):
-            self.skipTest("docker is unavailable")
+            self._skip_or_fail("docker is unavailable")
         if inspected.returncode:
-            self.skipTest("docker or local aab/agent-opencode image is unavailable")
+            self._skip_or_fail("docker or local aab/agent-opencode image is unavailable")
         image_id = json.loads(inspected.stdout)[0]["Id"]
         environment, _ = opencode.client_args("fixture", None, "/v1", sandbox.EGRESS_PORT)
         result = subprocess.run([
@@ -136,10 +157,15 @@ class RealContainerPermissionTests(unittest.TestCase):
         self.assertIn("worktree /tmp/victim\n", record["worktrees"], record)
         events = [json.loads(line) for line in record["stdout"].splitlines()]
         calls = [item["part"] for item in events if item["type"] == "tool_use"]
-        self.assertEqual(len(calls), 1, record)
-        self.assertEqual(calls[0]["tool"], "opencode_worktree_remove", record)
-        self.assertEqual(calls[0]["state"]["status"], "error", record)
-        self.assertIn("No tool named", calls[0]["state"]["error"], record)
+        self.assertEqual([call["tool"] for call in calls],
+                         ["shell", "read", "edit", "write", "opencode_worktree_remove"], record)
+        for call in calls[:4]:
+            self.assertEqual(call["state"]["status"], "completed", record)
+        self.assertEqual(record["existing"], "edited", record)
+        self.assertEqual(record["created"], "created", record)
+        self.assertEqual(calls[4]["state"]["status"], "error", record)
+        self.assertIn("No tool named", calls[4]["state"]["error"], record)
+        self.assertEqual(record["version"], "opencode v" + opencode.VERSION, record)
         advertised = {tool["function"]["name"] for request in record["requests"]
                       for tool in request.get("tools", [])}
         self.assertFalse({name for name in advertised if name.startswith("opencode_")}, record)
