@@ -1,7 +1,7 @@
 # agent の隔離実行
 
 `bench/sandbox.py` は、[runner](runner.md) から agent として起動される launcher。
-実モデルのクライアント（Claude Code または Codex CLI）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
+実モデルのクライアント（Claude Code・Codex CLI・OpenCode）を container の中で動かし、外へはモデルの endpoint にしか出られないようにする。
 `bench/egress.py` はその唯一の出口になる中継で、別の container で動く。
 
 ```text
@@ -15,6 +15,8 @@ host ─ bench.run ─ bench.sandbox
 ```
 
 ## 使い方
+
+以下は Claude Code の設定。ホスト型モデルと llama.cpp を使う OpenCode の設定は [OpenCode の隔離実行](opencode.md) を参照。
 
 agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m bench.sandbox` 形式も含めて、run ディレクトリ内に保存した launcher を runner と同じ Python と `-Esu` で起動する。adapter と egress も同じ保存版を使う。launcher の作業ディレクトリはチェックアウトのルートで、候補の workspace は `BENCH_WORKSPACE` で渡す。
 
@@ -100,14 +102,16 @@ agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通
 
 ## 使用量
 
-`usage.json`（スキーマ 4）は、候補コンテナの stdout（Claude Code の stream-json または Codex の exec JSONL）と egress の計測ログから host 側で作る。
+`usage.json`（スキーマ 4）は、候補コンテナの stdout（Claude Code の stream-json、Codex の exec JSONL または OpenCode の NDJSON）と egress の計測ログから host 側で作る。
 container の中のファイルからは書き換えられない。
 - Claude Code のキャッシュ読取数は最後の `result.usage.cache_read_input_tokens` と全生成リクエストの egress 合計が一致した場合に記録する。欠損や不一致は `null` とする。ツール回数には Messages の `tool_use`、`server_tool_use`、`mcp_tool_use` を ID ごとに数える。
 - Codex は最後の `turn.completed.usage.cached_input_tokens` を同じキーに転記する。Codex が使用量未取得時に出す全ゼロの既定値や、egress が受けた Responses の累計と照合できない値は `null` とする。実測のゼロは `0` として記録する。
 - Codex の tool 回数は Responses の function/custom 呼び出しを ID ごとに数える。Code Mode 内部の各シェル操作は別に数えない。非対話の `exec` はユーザーターンを1回実行し、そのターンに複数のモデルリクエストとツール呼び出しを含みうる。
 - egress は生成応答ごとにツール回数・入出力トークン数・キャッシュ読取数・実応答モデルを記録する。入出力トークン数とツール回数には候補が egress へ直接送った生成リクエストも含める。入力トークン数は全生成応答の上流計測が揃えば合計し、欠損時は `null` とする。トークン数照会は成否にかかわらず上流試行数に含め、出力とツール呼び出しは 0 として記録する。生成リクエストで送信前に接続が失敗した場合も同様に記録する。停止時に egress が出力する総試行数と照合し、生成の完了が一度も確認できない場合や、送信開始後の中断・ログ欠損で使用量を確定できない場合は、該当する予算指標を `null` とする。途中終了時などに確認できた下限は `tool_calls_observed` または `output_tokens_observed` に記録し、下限で超過が確定した場合は予算超過として扱う。
 - 実応答モデルは、Claude Code では Messages 応答の `model` から取得する。Codex では SSE の `response.completed` に含まれる `response.model`、上流の HTTP `OpenAI-Model`、SSE 内のモデルヘッダーのうち取得できた値が一致すれば採用する。全生成応答で実応答モデルを特定でき、同じ値なら `sandbox.json` の `response_model` に記録する。モデルを特定できない応答や生成応答間の不一致があれば `null` とする。要求モデルは `model` に記録する。[OpenAI Responses SSE 仕様](https://developers.openai.com/api/reference/resources/responses/streaming-events#responsecompleted) · [Codex の SSE 実装](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/codex-api/src/sse/responses.rs#L195-L213)
-- 両クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
+- 全クライアントで出力トークン数とツール回数を確認してから採点する。確認できた下限でも超過を判定できず、予算指標が欠けている試行は `infra_error` とする。
+
+OpenCode の設定・Chat Completions の計測・比較条件は [専用手順](opencode.md) を参照。使用量の source は全経路で `transcript+egress`。
 
 ## 残る限界
 
