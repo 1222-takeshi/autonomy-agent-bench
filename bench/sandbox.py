@@ -447,6 +447,10 @@ def _opencode_preflight(args, workspace, prompt_path, auth_style):
     for path in (workspace, str(prompt_path), args.key_file, str(_egress_src())):
         if not os.path.isabs(path) or re.search(r'[,"\x00-\x1f\x7f]', path):
             raise UsageError("bind paths must be absolute and safe for --mount")
+    key_path = Path(args.key_file).resolve()
+    workspace_path = Path(workspace).resolve()
+    if key_path == workspace_path or workspace_path in key_path.parents:
+        raise UsageError("OpenCode credentials must be outside the candidate workspace")
     if (not re.fullmatch(r"[1-9][0-9]*[bBkKmMgG]?", args.memory)
             or not re.fullmatch(r"(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)", args.cpus)):
         raise UsageError("invalid --memory or --cpus")

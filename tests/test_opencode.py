@@ -244,6 +244,29 @@ class LauncherTests(unittest.TestCase):
                          ["output_tokens", "tool_calls"])
         self.assertEqual(run.budget_exceeded(usage, {"output_tokens": 9, "tool_calls": 2}), [])
 
+    def test_rejects_key_inside_workspace_before_launch(self):
+        workspace = Path(self.env["BENCH_WORKSPACE"])
+        key = workspace / "key"
+        key.write_text(self.synthetic_key, encoding="utf-8")
+        key.chmod(0o600)
+        file_link = self.key.parent / "key-link"
+        file_link.symlink_to(key)
+        parent_link = self.key.parent / "workspace-link"
+        parent_link.symlink_to(workspace, target_is_directory=True)
+        for path in (key, file_link, parent_link / "key"):
+            with self.subTest(path=path):
+                self.assertEqual(self.launch(self.argv + ["--key-file", str(path)]), 2)
+                self.assertIn("OpenCode credentials must be outside the candidate workspace",
+                              self.stderr.getvalue())
+                self.docker.assert_not_called()
+                self.popen.assert_not_called()
+                self.assertFalse(self.prompt.exists())
+                self.assertFalse(self.usage.exists())
+
+    def test_accepts_key_outside_workspace(self):
+        self.assertEqual(self.launch(self.argv), 0)
+        self.popen.assert_called_once()
+
     def test_llama_server_uses_alias_and_default_v1_path(self):
         self.assertEqual(self.launch(self.argv + [
             "--endpoint", "http://local-model.example.test:8080", "--model", "local-q4",
