@@ -124,6 +124,14 @@
 | FEAT-001 | pass | graded | 196/196 | 18/18 | 3390.782904737018 | 39 | 38 | 3235142 | 71606 | 381528 | df32b6ee9e1b31906a70cb9ec6dce00c4a90f141093c5d5bea1f2fb45f5d88af |
 | FEAT-001 | pass | graded | 181/181 | 18/18 | 2066.362370549992 | 40 | 39 | 2045292 | 40960 | 505044 | 006fda3f23ee9b1d067b335a53b7a9b7abd7770f0cf46ab5569142a4c88b8a4f |
 
+## December 2026 DGX Spark runs
+
+会社の DGX Spark 2 台で [DeepSeek Mia EXL3](#deepseek-mia) を実行した。自宅の DGX Spark 1 台では [Ornith](#ornith-dec)、[Qwen3.8 Flash Next](#qwen38-dec)、DeepSeek [1-bit 32K](#deepseek-1bit-32k)・[1-bit 128K](#deepseek-1bit-128k)・[2-bit](#deepseek-2bit) を実行した。
+
+各構成で4ケースを各1回試行した。クライアントは Claude Code 2.1.293（Docker）、runner と grader は `27f1caa`。各試行の予算は実行 3,600 秒、出力 128,000 トークン、200 ツール呼び出し、200 ターン。採点の上限は 1,200 秒。元記録の採点状況と終了理由は各表に示す。
+
+自宅 1-bit の再評価では、サーバーのコンテキスト上限とスロット数を変更し、128K・1スロットで逐次実行した。32K では ALG-001・INT-001・FEAT-001 がコンテキスト上限に達し、ALG-002 がクライアントの1応答出力上限に達した。128K では INT-001 と FEAT-001 が実行時間の上限で終了し、採点結果はない。
+
 ## ornith-dec
 
 **Ornith 1.5 35B-A3B (NVFP4)** · 2026-12-16 · Claude Code (Docker).
