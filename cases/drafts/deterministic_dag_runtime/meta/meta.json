@@ -1,0 +1,87 @@
+{
+  "schema_version": "1",
+  "id": "deterministic_dag_runtime",
+  "proposed_v3_id": "INT-005",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "integration_debug",
+  "category": "deterministic_concurrency",
+  "version": "0.3.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "Fully synthetic; authored specification and deterministic public generator; no upstream bug attribution.",
+  "authoring_note": "AI-assisted candidate draft; public starter contains interface stubs only. Owner review required.",
+  "language": "python3",
+  "runtime": {
+    "minimum_python": "3.10",
+    "allowed_libraries": "Python standard library only",
+    "deterministic": true
+  },
+  "dependencies": [],
+  "entry_point": "starter/runtime.py:run",
+  "editable_paths": [
+    "starter/ringbuf.py",
+    "starter/scheduler.py",
+    "starter/runtime.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0 on unmodified starter; interface and shape only",
+    "generate_seed_7": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json",
+    "generate_seed_19": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "9f1e344c0ae2d863c76916bab2eb847691d2532e2c233af3a8bb7ff615916652",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "8c9039236c4798df9a34f60797108c0c4f5969995f01f9c78e9e915e1e1f7fef",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "Not committed; owner-managed evaluation inputs are separate from public practice samples."
+  },
+  "tolerance_policy": "Integer timestamps, sequences, generations, accounting and structures are exact.",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "Synthetic single non-preemptive CPU; DAG edges express priority dependencies only.",
+    "FIFO-head barriers may remain pending; no speculative matching or real threads."
+  ],
+  "file_sha256": {
+    "starter/checks.py": "df5e5b27c5d17fc5dd43b78ad584abd25e0051c6fd8060b9bc503ad1340b8b46",
+    "starter/test_smoke.py": "7566014ef85ff593ab7bc0976d5a9bb1534e67fa5804c0702654263e96a59b83",
+    "generator/generate.py": "af433761ca67969c621de9b5128a48da7b7e890070b2e7c984c6802d0c647f28"
+  }
+}
