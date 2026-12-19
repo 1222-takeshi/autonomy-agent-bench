@@ -54,7 +54,11 @@ def tree_files(path):
     if not path.is_dir():
         raise ValueError("directory is missing")
     files = []
-    for root, dirs, names in os.walk(path, followlinks=False):
+
+    def onerror(error):
+        raise error
+
+    for root, dirs, names in os.walk(path, followlinks=False, onerror=onerror):
         for name in dirs + names:
             entry = Path(root) / name
             mode = entry.lstat().st_mode
@@ -135,6 +139,13 @@ def export_cache(doc, cache_dir, identifiers=None, *, dest=None, tar=None):
                     shutil.copyfileobj(content, stream)
 
 
+def image_repository(ref):
+    repository = ref.split('@sha256:', 1)[0]
+    if repository.rfind(':') > repository.rfind('/'):
+        repository = repository.rsplit(':', 1)[0]
+    return repository
+
+
 def render_catalog(catalog_path, output, images, platform=None, runner=None):
     runner = runner or subprocess.run
     if Path(catalog_path).resolve() == Path(output).resolve():
@@ -158,7 +169,7 @@ def render_catalog(catalog_path, output, images, platform=None, runner=None):
             raise ValueError("invalid docker image identity or platform")
         if platform and fields[1] != platform:
             raise ValueError("image platform mismatch")
-        case["runtime"]["image"] = case["runtime"]["image"].split("@sha256:")[0] + "@" + fields[0]
+        case["runtime"]["image"] = image_repository(case["runtime"]["image"]) + "@" + fields[0]
         case["runtime"]["platform"] = fields[1]
     errors = catalog.validate(doc)
     if errors:
@@ -207,7 +218,7 @@ def build_images(catalog_path, base_image, tag, identifiers=None, agents=None,
     mappings = []
     for case in cases:
         identifier = case["id"]
-        image = case["runtime"]["image"].split("@sha256:")[0] + ":" + tag
+        image = image_repository(case["runtime"]["image"]) + ":" + tag
         context = ROOT / "cases" / "env" / ENVIRONMENTS[identifier]
         if identifier == "INT-001" and not dry_run:
             with tempfile.TemporaryDirectory(prefix="aab-int-") as staging:

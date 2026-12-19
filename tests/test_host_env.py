@@ -3,6 +3,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -93,6 +94,25 @@ class HostEnvTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             host.export_cache(self.doc, self.cache, dest=dest)
 
+    def test_unreadable_hidden_child_rejects_cache(self):
+        hidden = self.cache / 'private/ALG-001/hidden_tests'
+        child = hidden / 'unreadable'
+        child.mkdir()
+        (child / 'test.cpp').write_text('nested fixture')
+        self.addCleanup(child.chmod, 0o700)
+        child.chmod(0)
+        if os.access(child, os.R_OK | os.X_OK):
+            self.skipTest('directory permissions are bypassed by this user')
+        with self.assertRaises(PermissionError):
+            host.tree_files(hidden)
+        self.assertFalse(host.check_cache(self.doc, self.cache, ['ALG-001'])[0]['ok'])
+        with self.assertRaises(ValueError):
+            host.export_cache(self.doc, self.cache, ['ALG-001'], dest=self.root / 'export')
+        with self.assertRaises(PermissionError):
+            host.build_images(self.catalog, 'ros@sha256:'+'b'*64, 'native', ['INT-001'],
+                              autoware_specs_dir=hidden, runner=self.runner)
+        self.runner.assert_not_called()
+
     def test_export_tar_minimal_and_no_overwrite(self):
         output = self.root / 'cache.tar'
         host.export_cache(self.doc, self.cache, ['ALG-001'], tar=output)
@@ -140,6 +160,24 @@ class HostEnvTests(unittest.TestCase):
         self.assertIn('BASE_IMAGE=aab/ros-humble-cpp:native', calls[1])
         self.assertIn('aab/agent-opencode:alg-001-native', calls[3])
         self.assertEqual(json.loads(self.output.read_text())['cases'][0]['runtime']['platform'], 'linux/arm64')
+
+    def test_build_and_render_tagged_and_registry_port_images(self):
+        for ref, repository in (
+            ('aab/ros-humble-cpp:previous', 'aab/ros-humble-cpp'),
+            ('localhost:5000/aab/ros-humble-cpp:v1', 'localhost:5000/aab/ros-humble-cpp'),
+            ('localhost:5000/aab/ros-humble-cpp', 'localhost:5000/aab/ros-humble-cpp'),
+        ):
+            with self.subTest(ref=ref):
+                self.doc['cases'][0]['runtime']['image'] = ref + '@sha256:' + 'b'*64
+                self.catalog.write_text(json.dumps(self.doc))
+                self.runner.reset_mock()
+                host.build_images(self.catalog, 'ros@sha256:'+'b'*64, 'native', ['ALG-001'],
+                                  write_catalog=self.output, runner=self.runner)
+                command = self.runner.call_args_list[0].args[0]
+                self.assertEqual(command[command.index('-t') + 1], repository + ':native')
+                rendered = json.loads(self.output.read_text())
+                self.assertEqual(rendered['cases'][0]['runtime']['image'],
+                                 repository + '@sha256:' + 'a'*64)
 
     def test_build_int_staging(self):
         specs = self.root / 'specs'
