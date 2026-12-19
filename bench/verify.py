@@ -1,4 +1,4 @@
-"""Isolated build/verification controller for a single ROS 2 package case.
+"""Isolated build/verification controller for ROS 2 package cases.
 
 Outside the candidate's environment this copies a colcon workspace into a fresh
 temporary dir, builds one package inside a locked-down container, runs its gtest
@@ -18,6 +18,7 @@ import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 
 from bench.workspace import IGNORED_ANY, IGNORED_TOP
@@ -65,6 +66,21 @@ class InvalidSubmissionError(Exception):
         self.phase = phase
 
 
+def _input_io(function):
+    """入力の列挙・属性取得を含むI/O失敗をinfraへ統一する。"""
+    @wraps(function)
+    def checked(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except OSError as error:
+            raise InfraError("grader input could not be accessed: " + str(error)) from error
+    return checked
+
+
+def _walk_error(error):
+    raise error
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -82,6 +98,7 @@ def sha256_tree(root):
     path = Path(root)
     if not path.is_dir():
         return None
+    list_workspace_symlinks(path)
     entries = []
     for entry in sorted(path.rglob("*"), key=str):
         rel = str(entry.relative_to(path))
@@ -115,7 +132,9 @@ def list_workspace_symlinks(root):
     host-side controller to see which candidate-created links to inspect.
     """
     found = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    if not Path(root).is_dir():
+        return found
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_walk_error):
         # A symlinked component anywhere under root is skipped entirely, so the
         # container (and this tool) never traverse it to reach host-side paths.
         if _dirpath_has_symlink(root, dirpath):
@@ -161,7 +180,83 @@ def find_package_dirs(src_root, package):
     return sorted(found)
 
 
-def prepare_workspace(workspace, package, tests):
+def selected_packages(package, extra_packages=()):
+    """選択名を検証し、呼出順を保つ。依存順序の解決はcolconが行う。"""
+    names = [package, *extra_packages]
+    if any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in names):
+        raise UsageError("invalid package name")
+    if len(set(names)) != len(names):
+        raise UsageError("duplicate package selection")
+    return names
+
+
+def parse_grader_test(value, primary):
+    """PATHはprimary、PKG:PATHは指定packageへコピーする。"""
+    if ":" in value:
+        name, value = value.split(":", 1)
+    else:
+        name = primary
+    if not value:
+        raise UsageError("empty --grader-test path")
+    return name, Path(value)
+
+
+def _has_symlink_ancestor(path):
+    path = Path(path)
+    return any(parent.is_symlink() for parent in (path, *path.parents))
+
+
+def _copy_grader_file(entry, destination):
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(entry, destination, follow_symlinks=False)
+    except OSError as error:
+        raise InfraError("grader input could not be copied: " + str(entry)) from error
+
+
+@_input_io
+def _grader_files(path):
+    path = Path(path)
+    if _has_symlink_ancestor(path) or list_workspace_symlinks(path):
+        raise UsageError("grader input contains a symlink")
+    if path.is_file():
+        return [(path, Path(path.name))]
+    if not path.is_dir():
+        raise UsageError("grader input does not exist: " + str(path))
+    return [(entry, entry.relative_to(path)) for entry in sorted(path.rglob("*")) if entry.is_file()]
+
+
+def grader_input_digest(path):
+    """コピー対象の全相対名と内容をhashする（build等の名前も除外しない）。"""
+    digest = hashlib.sha256()
+    for entry, relative in _grader_files(path):
+        digest.update(str(relative).encode("utf-8") + b"\0")
+        try:
+            content = entry.read_bytes()
+        except OSError as error:
+            raise InfraError("grader input could not be read: " + str(entry)) from error
+        digest.update(hashlib.sha256(content).digest())
+    return digest.hexdigest()
+
+
+@_input_io
+def grader_pairs(path):
+    path = Path(path)
+    if path.is_dir():
+        return extract_expected_grader_tests(path)
+    if path.suffix not in GRADER_SOURCE_SUFFIXES:
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise InfraError("grader source could not be read") from error
+    except UnicodeError as error:
+        raise UsageError("grader source must be readable UTF-8") from error
+    return sorted(set(GRADER_TEST_RE.findall(text)))
+
+
+@_input_io
+def prepare_workspace(workspace, package, tests, extra_packages=(), grader_tests=()):
     """Copy a colcon workspace into a temp dir and drop in grader test files.
 
     The input directory is never modified. Grader files land in
@@ -171,7 +266,16 @@ def prepare_workspace(workspace, package, tests):
     if not workspace.is_dir():
         raise InfraError("workspace path does not exist: " + str(workspace))
     target = Path(tempfile.mkdtemp(prefix="bench-ws-")) / "workspace"
-    shutil.copytree(workspace, target, symlinks=True)
+    # 入力のsymlinkは、無視する古いbuild成果物内のものも拒否する。
+    input_symlinks = list_workspace_symlinks(workspace)
+    if input_symlinks:
+        raise InvalidSubmissionError("workspace contains symlinks: " + ", ".join(input_symlinks[:5]))
+    try:
+        shutil.copytree(workspace, target, symlinks=True,
+                        ignore=lambda directory, names: set(names) & set(IGNORED_TOP)
+                        if Path(directory) == workspace else set())
+    except OSError as error:
+        raise InfraError("workspace could not be copied") from error
 
     # Host-side symlink safety (1a): the container cannot reach the host through
     # the container's own symlinks, but the host controller can follow a link the
@@ -185,6 +289,8 @@ def prepare_workspace(workspace, package, tests):
 
     if tests is not None:
         tests = Path(tests)
+        if _has_symlink_ancestor(tests) or list_workspace_symlinks(tests):
+            raise UsageError("--tests contains a symlink")
         if not tests.is_dir():
             raise UsageError("--tests directory does not exist: " + str(tests))
         candidates = find_package_dirs(target, package)
@@ -208,18 +314,54 @@ def prepare_workspace(workspace, package, tests):
             resolved = os.path.realpath(str(destination))
             if resolved != test_dir_real and not resolved.startswith(test_dir_real + os.sep):
                 raise UsageError("--tests entry escapes the test dir: " + str(entry))
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(entry, destination, follow_symlinks=False)
+            _copy_grader_file(entry, destination)
             if entry.suffix == ".xml":
                 try:
                     ET.parse(str(destination))
                 except (ET.ParseError, OSError, ValueError):
                     raise InfraError("result XML could not be parsed: " + entry.name)
+    if extra_packages or grader_tests:
+        names = selected_packages(package, extra_packages)
+        directories = {}
+        for name in names:
+            matches = find_package_dirs(target, name)
+            if len(matches) != 1:
+                raise InfraError("package missing or ambiguous: " + name)
+            directories[name] = matches[0]
+        destinations = set()
+        for name, path in grader_tests:
+            if name not in directories:
+                raise UsageError("grader package must be selected: " + name)
+            test_dir = directories[name] / "test"
+            for entry, relative in _grader_files(path):
+                destination = test_dir / relative
+                if not destination.resolve().is_relative_to(test_dir.resolve()):
+                    raise UsageError("grader input escapes test directory")
+                if destination in destinations or (tests is not None and name == package and
+                                                    (Path(tests) / relative).exists()):
+                    raise UsageError("duplicate grader destination")
+                destinations.add(destination)
+                _copy_grader_file(entry, destination)
+                if entry.suffix == ".xml":
+                    try:
+                        ET.parse(str(destination))
+                    except (ET.ParseError, OSError, ValueError) as error:
+                        raise InfraError("result XML could not be parsed: " + entry.name) from error
     return target
 
 
-def build_command_for(package):
+def build_command_for(package, extra_packages=()):
     """One bash -lc string that builds, tests and reports one package."""
+    if extra_packages:
+        select = " ".join(shlex.quote(name) for name in selected_packages(package, extra_packages))
+        return (
+            "source /opt/ros/humble/setup.bash && "
+            "MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --packages-up-to " + select +
+            " --parallel-workers 2 --cmake-args -DBUILD_TESTING=ON -DCMAKE_BUILD_PARALLEL_LEVEL=2 && "
+            "source install/setup.bash && "
+            "colcon test --packages-select " + select + " --executor sequential --ctest-args -R '^test_' && "
+            "colcon test-result --all"
+        )
     select = shlex.quote(package)
     return (
         "source /opt/ros/humble/setup.bash && "
@@ -313,9 +455,9 @@ def collect_tests(tests_root):
     """
     root = Path(tests_root)
     results, seen = [], set()
-    if not root.is_dir():
+    if not root.is_dir() or any(parent.is_symlink() for parent in (root, *root.parents)):
         return results
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_walk_error):
         if _dirpath_has_symlink(root, dirpath):
             # A symlinked component anywhere under the results root means every
             # entry reached through it is untrusted; os.walk would not descend,
@@ -379,6 +521,7 @@ def missing_required_suites(tests, required):
     return missing
 
 
+@_input_io
 def extract_expected_grader_tests(tests_dir):
     """(suite, name) pairs a grader C++ file declares via TEST/TEST_F/TEST_P.
 
@@ -391,6 +534,9 @@ def extract_expected_grader_tests(tests_dir):
     root = Path(tests_dir)
     if not root.is_dir():
         return []
+    if _has_symlink_ancestor(root):
+        raise UsageError("--tests has a symlink in its path")
+    list_workspace_symlinks(root)
     pairs, seen = [], set()
     for entry in root.rglob("*"):
         if not entry.is_file() or entry.is_symlink():
@@ -399,8 +545,8 @@ def extract_expected_grader_tests(tests_dir):
             continue
         try:
             text = entry.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
+        except OSError as error:
+            raise InfraError("grader source could not be read: " + str(entry)) from error
         for suite, name in GRADER_TEST_RE.findall(text):
             key = (suite, name)
             if key in seen:
@@ -462,14 +608,17 @@ def evaluate(exit_code, tests, output):
                 note="tests ran but none passed")
 
 
-def run_verification(image, workspace, package, tests, timeout, memory, cpus):
+def run_verification(image, workspace, package, tests, timeout, memory, cpus,
+                     extra_packages=(), grader_tests=()):
     """Prepare the copy, run the container, and return a structured record.
 
     On timeout the container is killed via ``--name`` and the partial output is
     reported so the caller can distinguish a finished build from a stalled one.
     """
-    copy = prepare_workspace(workspace, package, tests)
-    command = build_command_for(package)
+    extended = bool(extra_packages or grader_tests)
+    copy = (prepare_workspace(workspace, package, tests, extra_packages, grader_tests)
+            if extended else prepare_workspace(workspace, package, tests))
+    command = build_command_for(package, extra_packages) if extra_packages else build_command_for(package)
     argv = build_docker_argv(image, str(copy), command, memory, cpus)
     timed_out = False
     stdout = ""
@@ -487,7 +636,11 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
             exit_code = proc.returncode
             stdout = proc.stdout.decode("utf-8", "replace")
             stderr = proc.stderr.decode("utf-8", "replace")
-            records = collect_tests(Path(copy) / "build" / package / "test_results")
+            for name in [package, *extra_packages]:
+                package_records = collect_tests(Path(copy) / "build" / name / "test_results")
+                if extended:
+                    package_records = [dict(record, package=name) for record in package_records]
+                records.extend(package_records)
     finally:
         shutil.rmtree(copy, ignore_errors=True)
     return dict(
@@ -503,8 +656,15 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
 def _base_record(args, start, end):
     record = dict()
     record["schema_version"] = SCHEMA_VERSION
-    record["workspace_sha256"] = sha256_tree(args.workspace)
-    record["tests_sha256"] = sha256_tree(args.tests) if args.tests is not None else None
+    for field, path in (("workspace_sha256", args.workspace), ("tests_sha256", args.tests)):
+        try:
+            record[field] = sha256_tree(path) if path is not None else None
+        except (OSError, InfraError):
+            record[field] = None
+            record.setdefault("hash_errors", []).append(field + " could not be hashed")
+    for error in getattr(args, "input_hash_errors", []):
+        if error not in record.setdefault("hash_errors", []):
+            record["hash_errors"].append(error)
     record["start_utc"] = start.isoformat()
     record["end_utc"] = end.isoformat()
     record["duration_seconds"] = round((end - start).total_seconds(), 3)
@@ -512,10 +672,20 @@ def _base_record(args, start, end):
 
 
 def write_result(path, record):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(record, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as handle:
+            json.dump(record, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+    except OSError as error:
+        record["status"] = "infra_error"
+        record["phase"] = "infra"
+        record["note"] = "; ".join(filter(None, [record.get("note"),
+            "result could not be written: " + str(error)]))
+        try:
+            print(json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True))
+        except OSError:
+            pass
 
 
 def build_parser():
@@ -523,6 +693,10 @@ def build_parser():
     parser.add_argument("--image", required=True, help="digest-pinned ros:humble-ros-base reference")
     parser.add_argument("--workspace", required=True, type=Path, help="colcon workspace root that contains src/")
     parser.add_argument("--package", required=True, help="package name to build and test")
+    parser.add_argument("--extra-package", action="append", default=[], metavar="PKG",
+                        help="additional package to build and test (repeatable)")
+    parser.add_argument("--grader-test", action="append", default=[], metavar="[PKG:]PATH",
+                        help="grader file or directory; plain PATH targets --package (repeatable)")
     parser.add_argument("--tests", type=Path, default=None,
                         help="optional grader test files copied into the package test dir")
     parser.add_argument("--require-suite", action="append", default=[], metavar="NAME",
@@ -563,10 +737,17 @@ def _write_record(args, start, end, decision, result=None, expected_grader_tests
     record["status"] = decision["status"]
     record["phase"] = decision["phase"]
     record["note"] = decision.get("note", "")
+    if record.get("hash_errors"):
+        record["status"] = "infra_error"
+        record["phase"] = "infra"
+        record["note"] = "; ".join(filter(None, [record["note"], *record["hash_errors"]]))
     record["tests"] = tests
     record["counts"] = counts
     record["image"] = str(args.image)
     record["package"] = args.package
+    if getattr(args, "extra_package", []) or getattr(args, "grader_test", []):
+        record["packages"] = [args.package, *args.extra_package]
+        record["grader_inputs"] = getattr(args, "grader_inputs", [])
     record["required_suites"] = list(args.require_suite)
     record["expected_grader_tests"] = expected_grader_tests
     record["timed_out"] = timed_out
@@ -580,10 +761,12 @@ def _write_record(args, start, end, decision, result=None, expected_grader_tests
 
 def _emit_infra(args, start, error):
     """Write an early infra/usage record and return its exit code (2 or 3)."""
-    _write_record(
+    record = _write_record(
         args, start, _utcnow(),
         decision=dict(status="infra_error", phase="infra", note=str(error)),
     )
+    if record.get("hash_errors") or record["note"] != str(error):
+        return 3
     if isinstance(error, UsageError):
         return 2
     return 3
@@ -598,11 +781,40 @@ def main(argv=None):
     # must each appear in the run results; a same-suite replacement TEST that
     # passes cannot satisfy them. Computed up front so every record, including an
     # early infra/usage one, records the count.
-    expected_pairs = (
-        extract_expected_grader_tests(args.tests) if args.tests is not None else []
-    )
-
+    expected_pairs = []
     try:
+        expected_pairs = (
+            extract_expected_grader_tests(args.tests) if args.tests is not None else []
+        )
+        extended = bool(args.extra_package or args.grader_test)
+        graders = [parse_grader_test(value, args.package) for value in args.grader_test]
+        scoped_pairs = {}
+        if extended:
+            names = selected_packages(args.package, args.extra_package)
+            scoped_pairs[args.package] = list(expected_pairs)
+            args.grader_inputs = []
+            if args.tests is not None:
+                item = dict(package=args.package, sha256=None)
+                args.grader_inputs.append(item)
+                try:
+                    item["sha256"] = grader_input_digest(args.tests)
+                except (OSError, InfraError):
+                    args.input_hash_errors = ["grader_inputs sha256 could not be hashed"]
+                    raise
+            for name, path in graders:
+                if name not in names:
+                    raise UsageError("grader package must be selected: " + name)
+                item = dict(package=name, sha256=None)
+                args.grader_inputs.append(item)
+                try:
+                    item["sha256"] = grader_input_digest(path)
+                except (OSError, InfraError):
+                    args.input_hash_errors = ["grader_inputs sha256 could not be hashed"]
+                    raise
+                scoped_pairs.setdefault(name, []).extend(grader_pairs(path))
+            scoped_pairs = {name: sorted(set(pairs)) for name, pairs in scoped_pairs.items()}
+            expected_pairs = [(name, pair) for name, pairs in scoped_pairs.items() for pair in pairs]
+        options = dict(extra_packages=args.extra_package, grader_tests=graders) if extended else {}
         result = run_verification(
             image=str(args.image),
             workspace=args.workspace,
@@ -611,17 +823,18 @@ def main(argv=None):
             timeout=args.timeout,
             memory=args.memory,
             cpus=args.cpus,
+            **options,
         )
     except InvalidSubmissionError as error:
         # The submission itself is unacceptable (e.g. symlinks in the input
         # workspace): record it and stop before Docker is ever launched.
-        _write_record(
+        record = _write_record(
             args, start, _utcnow(),
             decision=dict(status="invalid_submission",
                           phase=error.phase or "build", note=str(error)),
         )
-        return 1
-    except (InfraError, UsageError) as error:
+        return 3 if record["status"] == "infra_error" else 1
+    except (InfraError, UsageError, OSError) as error:
         return _emit_infra(args, start, error)
 
     decision = evaluate(result["exit_code"], result["tests"],
@@ -630,8 +843,10 @@ def main(argv=None):
 
     # On timeout the container never returned, so decide from its partial output:
     # task_fail/test when the package finished building, else infra_error.
+    built_all = all("Finished <<< " + name in result["stdout"]
+                    for name in [args.package, *args.extra_package])
     if result["timed_out"]:
-        if "Finished <<< " + args.package in result["stdout"]:
+        if built_all:
             decision = dict(status="task_fail", phase="test",
                             note="container timed out after the package built")
         else:
@@ -644,10 +859,24 @@ def main(argv=None):
     required_suites = list(args.require_suite)
     grader_missing = []
     if not result["timed_out"]:
-        build_succeeded = bool(result["tests"]) or ("Finished <<< " + args.package in result["stdout"])
+        build_succeeded = bool(result["tests"]) or built_all
         if build_succeeded:
-            grader_missing = expected_grader_tests_missing(result["tests"], expected_pairs)
-            missing = missing_required_suites(result["tests"], required_suites)
+            if extended:
+                grader_missing = [name + ":" + missing for name, pairs in scoped_pairs.items()
+                                  for missing in expected_grader_tests_missing(
+                                      [test for test in result["tests"] if test.get("package") == name], pairs)]
+            else:
+                grader_missing = expected_grader_tests_missing(result["tests"], expected_pairs)
+            missing = []
+            for suite in required_suites:
+                if extended and ":" in suite and suite.split(":", 1)[0] in names:
+                    name, local_suite = suite.split(":", 1)
+                    scoped = [test for test in result["tests"] if test.get("package") == name]
+                    missing.extend(name + ":" + item for item in missing_required_suites(scoped, [local_suite]))
+                else:
+                    scoped = ([test for test in result["tests"] if test.get("package") == args.package]
+                              if extended else result["tests"])
+                    missing.extend(missing_required_suites(scoped, [suite]))
             # Required-suite gaps are reported first; both are invalid_submission.
             if missing:
                 decision = dict(
@@ -670,7 +899,7 @@ def main(argv=None):
     status_code["task_fail"] = 1
     status_code["invalid_submission"] = 1
     status_code["infra_error"] = 3
-    return status_code[decision["status"]]
+    return status_code[record["status"]]
 
 
 if __name__ == "__main__":
