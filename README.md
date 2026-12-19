@@ -4,11 +4,20 @@
 
 A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-## Model Comparison & Operating Policy (Updated 26/12/17)
+## Model Comparison & Operating Policy (Updated 26/12/19)
 
 A comparison table requires at least two configurations that are reproducible from the original records, with complete grading and required metrics for all four cases. Per case, the candidate image IDs, inputs, candidate resource limits (including CPU and memory), isolation, grading inputs and environment, shared budget limits and counting units, and attempt counts must match. Each table shows the client name and version in a dedicated **Client** column. The original records must demonstrate equivalent effective tool permissions (available tools, allowed operations, and restrictions) and equivalent evaluation conditions across all configurations, including those using different clients. Configurations using the same client must use the same version. For an isolated launcher configuration, every attempt must record the same upstream response model, which the table must identify. See the [benchmark invariants](AGENTS.md#benchmark-invariants).
 
 Use the [run records archive](docs/run-records.md) exclusively for runs with incomplete grading, missing measurements or records, stopped or failed preflight checks, unreproducible configurations, or no comparison partner with matching conditions and denominators. No set currently qualifies for the comparison table.
+
+The OpenCode 2.5.1 runs of DeepSeek-V4.1-Flash-1214 on two office DGX Sparks (starting 2026-12-18 UTC) and on one home DGX Spark with EXL3 1.55bpw (starting 2026-12-19 UTC) are kept only in the run records archive:
+
+- [Office two-Spark run, sequential, 12 attempts](docs/run-records.md#office-deepseek-opencode-dec)
+- [Home one-Spark run, sequential, 12 attempts](docs/run-records.md#home-deepseek-opencode-p1-dec)
+- [Home one-Spark runs at concurrency 2 and 4, 12 attempts each](docs/run-records.md#home-deepseek-opencode-parallel-dec)
+- [Office two-Spark runs at concurrency 2 and 4, 4 attempts each](docs/run-records.md#office-deepseek-opencode-parallel-dec)
+
+The two sequential runs match each other on the recorded client version, upstream response model, per-case candidate, egress and grading image IDs, bundle, grading-test and prompt hashes, saved launcher and adapter hashes, resource limits, budgets, and attempt counts. They are still archived rather than listed in a comparison table, because the saved run copies do not include the OpenCode agent Dockerfile and the manifests do not identify a separately stored build copy of it. [The OpenCode documentation](docs/opencode.md#比較手順と検証範囲) excludes such attempts from the comparison table. The concurrent runs also differ in concurrency and, for the office runs, in attempts per case, so they are archived separately and are not combined with the sequential runs.
 
 When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
 
