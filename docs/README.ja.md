@@ -13,10 +13,10 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 会社の DGX Spark 2 台（2026-12-18 UTC 開始）と、EXL3 1.55bpw の自宅 DGX Spark 1 台（2026-12-19 UTC 開始）で OpenCode 2.5.1 により実行した DeepSeek-V4.1-Flash-1214 の記録は、実行記録アーカイブにのみ保管しています。
 
-- [会社 2 台・逐次実行・12 試行](run-records.md#office-deepseek-opencode-dec): 12/12 合格。
-- [自宅 1 台・逐次実行・12 試行](run-records.md#home-deepseek-opencode-p1-dec): 12/12 合格。
-- [自宅 1 台・2 並列と 4 並列・各 12 試行](run-records.md#home-deepseek-opencode-parallel-dec): 各段階とも 12/12 合格。
-- [会社 2 台・2 並列と 4 並列・各 4 試行](run-records.md#office-deepseek-opencode-parallel-dec): 各段階とも 4/4 合格。
+- [会社 2 台・逐次実行・12 試行](run-records.md#office-deepseek-opencode-dec)
+- [自宅 1 台・逐次実行・12 試行](run-records.md#home-deepseek-opencode-p1-dec)
+- [自宅 1 台・2 並列と 4 並列・各 12 試行](run-records.md#home-deepseek-opencode-parallel-dec)
+- [会社 2 台・2 並列と 4 並列・各 4 試行](run-records.md#office-deepseek-opencode-parallel-dec)
 
 2 つの逐次実行は、記録されたクライアント版、上流の実応答モデル、ケースごとの候補・egress・採点イメージ ID、bundle・採点テスト・プロンプトのハッシュ、保存された launcher と adapter のハッシュ、資源上限、予算、試行数が一致します。それでも比較表に載せずアーカイブしているのは、保存コピーに OpenCode 用 agent Dockerfile が含まれず、別に保管したビルド時の保存版をマニフェストから特定できないためです。[OpenCode のドキュメント](opencode.md#比較手順と検証範囲)は、この証跡が欠ける試行を比較表へ掲載しないと定めています。並列実行は同時実行数が異なり、会社側はケースごとの試行数も異なるため、逐次実行とは分けてアーカイブしています。
 

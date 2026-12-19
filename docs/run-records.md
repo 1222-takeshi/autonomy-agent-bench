@@ -389,17 +389,11 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 **DeepSeek-V4.1-Flash-1214（自宅 DGX Spark 1 台、EXL3 1.55bpw）の並列実行** · 2026-12-19 · OpenCode 2.5.1（隔離 sandbox）。
 
-[自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と同じクライアント、モデル、イメージ、入力、資源上限、予算で、同時に実行する試行数だけを変えた。各段階は 4 ケース各 3 試行（計 12 試行）で、2 並列と 4 並列では長いケースから順に投入した。全 36 試行が採点に合格し、違反と予算超過はなかった。同時実行数が異なるため、逐次実行の記録とは別の表にする。所要時間は段階の開始から終了までの経過時間。
-
-| 同時実行数 | 合格 / 採点済み試行数 | ALG-001 | ALG-002 | INT-001 | FEAT-001 | 段階の所要時間（秒） | 記録 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 12/12 | 3/3 | 3/3 | 3/3 | 3/3 | 6,925.85 | [逐次実行](#home-deepseek-opencode-p1-dec) |
-| 2 | 12/12 | 3/3 | 3/3 | 3/3 | 3/3 | 3,967.5 | 下の 2 並列の表 |
-| 4 | 12/12 | 3/3 | 3/3 | 3/3 | 3/3 | 3,749.19 | 下の 4 並列の表 |
+[自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と同じクライアント、モデル、イメージ、入力、資源上限、予算で、同時に実行する試行数だけを変えた。各段階は 4 ケース各 3 試行（計 12 試行）で、2 並列と 4 並列では長いケースから順に投入した。全 36 試行が採点に合格し、違反と予算超過はなかった。同時実行数が異なるため、各段階を別の節に分けて記録する。所要時間は段階の開始から終了までの経過時間。
 
 ### 自宅 1 台・2 並列
 
-段階の開始は 2026-12-19T02:09:55Z、終了は 2026-12-19T03:16:03Z。
+12/12 合格、段階の所要時間は 3,967.5 秒。段階の開始は 2026-12-19T02:09:55Z、終了は 2026-12-19T03:16:03Z。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -418,7 +412,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ### 自宅 1 台・4 並列
 
-段階の開始は 2026-12-19T03:16:03Z、終了は 2026-12-19T04:18:32Z。
+12/12 合格、段階の所要時間は 3,749.19 秒。段階の開始は 2026-12-19T03:16:03Z、終了は 2026-12-19T04:18:32Z。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |

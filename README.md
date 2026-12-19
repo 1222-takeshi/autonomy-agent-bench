@@ -12,10 +12,10 @@ Use the [run records archive](docs/run-records.md) exclusively for runs with inc
 
 The OpenCode 2.5.1 runs of DeepSeek-V4.1-Flash-1214 on two office DGX Sparks (starting 2026-12-18 UTC) and on one home DGX Spark with EXL3 1.55bpw (starting 2026-12-19 UTC) are kept only in the run records archive:
 
-- [Office two-Spark run, sequential, 12 attempts](docs/run-records.md#office-deepseek-opencode-dec): 12/12 passed.
-- [Home one-Spark run, sequential, 12 attempts](docs/run-records.md#home-deepseek-opencode-p1-dec): 12/12 passed.
-- [Home one-Spark runs at concurrency 2 and 4, 12 attempts each](docs/run-records.md#home-deepseek-opencode-parallel-dec): 12/12 passed at each level.
-- [Office two-Spark runs at concurrency 2 and 4, 4 attempts each](docs/run-records.md#office-deepseek-opencode-parallel-dec): 4/4 passed at each level.
+- [Office two-Spark run, sequential, 12 attempts](docs/run-records.md#office-deepseek-opencode-dec)
+- [Home one-Spark run, sequential, 12 attempts](docs/run-records.md#home-deepseek-opencode-p1-dec)
+- [Home one-Spark runs at concurrency 2 and 4, 12 attempts each](docs/run-records.md#home-deepseek-opencode-parallel-dec)
+- [Office two-Spark runs at concurrency 2 and 4, 4 attempts each](docs/run-records.md#office-deepseek-opencode-parallel-dec)
 
 The two sequential runs match each other on the recorded client version, upstream response model, per-case candidate, egress and grading image IDs, bundle, grading-test and prompt hashes, saved launcher and adapter hashes, resource limits, budgets, and attempt counts. They are still archived rather than listed in a comparison table, because the saved run copies do not include the OpenCode agent Dockerfile and the manifests do not identify a separately stored build copy of it. [The OpenCode documentation](docs/opencode.md#比較手順と検証範囲) excludes such attempts from the comparison table. The concurrent runs also differ in concurrency and, for the office runs, in attempts per case, so they are archived separately and are not combined with the sequential runs.
 
