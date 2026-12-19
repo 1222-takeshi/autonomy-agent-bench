@@ -331,3 +331,119 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | task_fail | graded | 121/136 | 3/18 | 61.405186340998625 | 1 | 0 | 0 | 0 | 0 | d85fe447c9011ab2e1b52497b568897bb69c7ce1630e342fd836fb22df336b5c |
 | FEAT-001 | task_fail | graded | 121/136 | 3/18 | 55.552747505993466 | 1 | 0 | 0 | 0 | 0 | 8f830aef1160c132d3bd0cbf1b6bd4290d71e0d97adaa8c17f3aca5bd8edd3ba |
 | INT-001 | task_fail | graded | 32/38 | 10/16 | 71.64898114699463 | — | 0 | — | — | — | 5311781c18e0275acc531c784c0ebc6b30d51d4d0ae6cf42ddb6378f7c0b718a |
+
+## sonnet-isolated-dec
+
+**Claude Sonnet 5.5** · 2026-12-17 · Claude Code 2.1.293 (isolated sandbox). Requested model and recorded response model: `claude-sonnet-5-5`.
+
+Isolated launcher, saved copy SHA-256 `e4be2590b3c2ba2452ce91af1f8542d8166c70014faacda09c2480d7685ce27c`, runner commit `d345165`. Hosted Anthropic API with OAuth client authentication. Three attempts per case, run sequentially and alternating with [Claude Haiku 5.5](#haiku-isolated-dec). Agent container limits: 4 CPUs, 8 GiB memory. Budgets: 3,600 s wall clock, 128,000 output tokens, 200 tool calls (unit: model-emitted call), 200 upstream requests. Seconds are the total run duration recorded in `run.json`. All 12 attempts passed grading.
+
+| Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 89.0684625589929 | 9 | 8 | 14 | 3728 | 78935 | 24b4b3cd7ca9ce610f609837fd6481bed4c3187de15ba932a2e5aa394d3a3c8f |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 75.73573596999631 | 9 | 8 | 14 | 3454 | 82500 | 294a64bd9e57ce5c33da33e8840856fdee592f4f8772117a29ae7623d35dfbec |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 91.4055608229828 | 10 | 9 | 18 | 3597 | 111313 | 466557aa0cf2bd8b64c642d4ba123235b8c38b8f3bea0124564835a789e7dade |
+| ALG-002 | pass | graded | 130/130 | 11/11 | 250.00339942399296 | 14 | 13 | 26 | 5181 | 227958 | 54dacead09a4a12fe362ca8fa4c218aa3adb2bef2d920ede6ada7ce2e7fd1122 |
+| ALG-002 | pass | graded | 130/130 | 11/11 | 145.2560488570016 | 9 | 8 | 14 | 3466 | 95829 | 533a6d4187d99796a22eaceac52d37bf9b5419450fa96f8f5ad8c02c1239ad61 |
+| ALG-002 | pass | graded | 130/130 | 11/11 | 152.23340933801956 | 12 | 11 | 20 | 4948 | 168552 | 63a763ba63c93cb2a5f100ba79a6c59e1d3d02cfffa745fc0656c866d8dd428c |
+| INT-001 | pass | graded | 39/39 | 16/16 | 179.54499506298453 | 9 | 8 | 16 | 4419 | 141869 | 797e5ab0a471fddb056ac056cedc97ab523d210faa9fee1711cd29696484d371 |
+| INT-001 | pass | graded | 39/39 | 16/16 | 171.3889547949948 | 8 | 7 | 16 | 5073 | 127757 | 1650b128a5aec9619af284dd14cfd968f4858ff95d0d60061d60d441c1df3ca9 |
+| INT-001 | pass | graded | 39/39 | 16/16 | 169.70303464497556 | 10 | 9 | 16 | 4872 | 158955 | 7342593211400631dcc96a7754ceda80bb2ba5683ce39697f094623233756bec |
+| FEAT-001 | pass | graded | 140/140 | 18/18 | 201.53729502300848 | 11 | 10 | 22 | 9591 | 199150 | 188dcf631b5fe9bbb66ab1bb766aba8c45aaeb872cf6d9ef6cb77bf83a5be890 |
+| FEAT-001 | pass | graded | 152/152 | 18/18 | 216.81811231697793 | 15 | 14 | 26 | 14962 | 290523 | 387a7f72b471cf19e56d2923ee504caa25d809630c57ffce40575387088ecf21 |
+| FEAT-001 | pass | graded | 148/148 | 18/18 | 156.92130807699868 | 7 | 6 | 14 | 8848 | 107054 | 1c6127920387e8c013de46bd84440c629b1da1af7008a09575f19fc47bd5a95e |
+
+## haiku-isolated-dec
+
+**Claude Haiku 5.5** · 2026-12-17 · Claude Code 2.1.293 (isolated sandbox). Requested model and recorded response model: `claude-haiku-5-5`.
+
+Same launcher, runner commit, container limits, budgets, and attempt schedule as [Claude Sonnet 5.5](#sonnet-isolated-dec). For each case, the candidate image ID, egress image ID, bundle SHA-256, grader test SHA-256, catalog SHA-256, and prompt SHA-256 are identical between the two configurations. All 12 attempts passed grading.
+
+| Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 83.04891643600422 | 8 | 7 | 14 | 6666 | 98512 | fccd1c291f81f48e4391c4da06ffe3f1c5259d85f73108a68042362988b7f0c2 |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 106.39806678899913 | 16 | 15 | 28 | 8142 | 252213 | ae7f5dfb1cf6b248971f5c95e358d599995d9ae98e592a652df5ce22590deb63 |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 112.81410814300762 | 14 | 13 | 24 | 9362 | 212327 | b1762647f989afbb987ec7c55041f38e46acae9fb650410b2d8f356e46c1fa6e |
+| ALG-002 | pass | graded | 131/131 | 11/11 | 240.39023561700014 | 22 | 21 | 38 | 14750 | 724131 | 62681ce00605f18d2a9aeb9cb5cf761e0a1f09bc8a58660ecf19a3a43dda278d |
+| ALG-002 | pass | graded | 130/130 | 11/11 | 282.9124975960003 | 33 | 32 | 58 | 22616 | 1365402 | 4a35935410bc5bc78f53699bc261635298e30858893d21bde89ece8ee7427f5b |
+| ALG-002 | pass | graded | 130/130 | 11/11 | 212.04041123698698 | 19 | 18 | 34 | 13324 | 460185 | 6da2f2a9f08f5aca5d454b6e8fc7ab4286170819beb5ac5c1204bf5ac4b115f5 |
+| INT-001 | pass | graded | 40/40 | 16/16 | 230.68400521299918 | 19 | 18 | 38 | 23410 | 666836 | a3f6a13666c3eee948d5cc9052be83e949f51fff2426e4d2fa03c86a4cd6d95b |
+| INT-001 | pass | graded | 40/40 | 16/16 | 243.2223898989905 | 21 | 20 | 40 | 14867 | 692725 | 387bc6e5d21dd753f1e134f3e736f8ea3132e999823b2edc04595e359d3ca40f |
+| INT-001 | pass | graded | 40/40 | 16/16 | 283.0213569419866 | 25 | 24 | 50 | 21941 | 1021075 | 99041d3ae1f215b93373fe099fed888d8a54e05b56816aef30cb61cc4616f365 |
+| FEAT-001 | pass | graded | 184/184 | 18/18 | 497.39782268798444 | 45 | 44 | 72 | 56958 | 2124425 | a9d92ab1eb7b006f40bb1a56d99cf07191e772b0a4caaedfc8097326fc7c6da8 |
+| FEAT-001 | pass | graded | 150/150 | 18/18 | 301.6836280080024 | 22 | 21 | 34 | 39255 | 763111 | f908b4822d485484fcccd9ae6ba62d4e096e2ea24dc44e3e0941960a06a5637a |
+| FEAT-001 | pass | graded | 152/152 | 18/18 | 306.12914626998827 | 32 | 31 | 40 | 41902 | 1170271 | 91fea1cce85dcfc70039de626187aa0cf0a551b249799d268a524690eadd9654 |
+
+| Case | Candidate image ID | Egress and grading image ID |
+| --- | --- | --- |
+| ALG-001 | `sha256:df233b931452ffd50e3d5414efdb6ab6df87ee1828aa06e0ac3a03ec1cea6273` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` |
+| ALG-002 | `sha256:e35f33cf819d71f3665a4c8c58190ca22118849315509b4688f9d6bab80b5695` | `sha256:14124afddfa1c97d43c3e68fffa23a9c2531835984e2de68f043b56357aa1b1e` |
+| INT-001 | `sha256:c42f8182c574930056ef7de362877f244989b31ef925c6c403a9259229596790` | `sha256:75428231f43e9d357052425439dbb041cc29cff2b5a22e5f8d964cddb7a89a70` |
+| FEAT-001 | `sha256:3618aa1325f1bfd13832d5045f382689f8a0d2d4617e4a570341a3ed5301954b` | `sha256:40e23241672db02c05691a6da35cda6d793c11788990243f952197a3028e9472` |
+
+## office-deepseek-opencode-dec
+
+**DeepSeek-V4.1-Flash-1214 (office, serving stack v1.4.5)** · 2026-12-18 · OpenCode 2.5.1 (isolated sandbox). Requested model and recorded response model: `DeepSeek-V4.1-Flash-1214`.
+
+Sequential execution, three attempts per case. Agent container limits: 4 CPUs, 8 GiB memory. Budgets: 3,600 s wall clock, 128,000 output tokens, 200 tool calls (unit: model-emitted call), 200 upstream requests. All 12 attempts passed grading.
+
+This configuration is kept here and is not in the README comparison table. Its candidate image IDs differ from the Claude Code isolated runs for every case, and it used the ALG-001 grading image (`sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407`) as the egress image for all four cases. The saved run copies do not include the OpenCode agent Dockerfile, so the saved build of that image cannot be identified from the run records, which [the OpenCode documentation](opencode.md#比較手順と検証範囲) requires for comparison-table listing. No second OpenCode configuration with matching conditions is recorded.
+
+| Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 263.77052673100843 | 17 | 22 | 239320 | 8963 | 220256 | 0927eca9f34bf5f995de483bc7d96989bf7721f9869011a7baf944afae3c591b |
+| ALG-001 | pass | graded | 42/42 | 8/8 | 175.0582267039863 | 8 | 13 | 73728 | 5243 | 63152 | d126c3ba143418847ead999a14da2c964dd3455c2e489918fe2606dc7de1a7e5 |
+| ALG-001 | pass | graded | 41/41 | 8/8 | 213.96705254598055 | 12 | 17 | 164646 | 7428 | 146960 | 8c820a8e27c2f4a60c4039ad274ab876927867382bffd5c0e0d1280d3664b8c1 |
+| ALG-002 | pass | graded | 132/132 | 11/11 | 461.21011312201153 | 14 | 17 | 630603 | 12615 | 568144 | e1a16d43405871497bb5f6a1b55ff812a367e7841f3700db295a2206012e0e8c |
+| ALG-002 | pass | graded | 132/132 | 11/11 | 404.4907915920194 | 16 | 21 | 803158 | 10801 | 742208 | ad5aa26394aeeeae18b64e87f21036c637e5bd4ce58034e698052d4e0ec6dc0d |
+| ALG-002 | pass | graded | 132/132 | 11/11 | 543.1864618120017 | 14 | 25 | 534750 | 12854 | 480544 | 21883083d20220f1a43967705de959d0d9836d85ccf27a2a39f8918d49ad6d04 |
+| INT-001 | pass | graded | 41/41 | 16/16 | 516.2451528529928 | 19 | 30 | 753139 | 13913 | 697472 | f12acf6ec42b8420be6c52e535a1237a7f4620446d077d9fa745a69c2d7f5002 |
+| INT-001 | pass | graded | 39/39 | 16/16 | 392.50453340099193 | 15 | 23 | 654673 | 10102 | 599792 | 6790c65bc0572a8dd717f42d1e9e14b156d214f58f83e4e3edefb357bf586083 |
+| INT-001 | pass | graded | 41/41 | 16/16 | 574.7086711190059 | 16 | 38 | 549864 | 13040 | 503360 | a0d38014caa68d54f243fc19b37767c9a62d3cc0a0549f29df404afbe58aa2a3 |
+| FEAT-001 | pass | graded | 139/139 | 18/18 | 692.7740685120225 | 15 | 18 | 854760 | 31578 | 777168 | 41677b823628a50f6f21294b547b6e07b16ccc099d4b0e5bb6ad4df069204f36 |
+| FEAT-001 | pass | graded | 178/178 | 18/18 | 689.2434525539866 | 24 | 41 | 1661945 | 36732 | 1558768 | 4235f33980c39f57c6fc1b3686d94d3f7f719845b3f66290008d5db705dbda0c |
+| FEAT-001 | pass | graded | 184/184 | 18/18 | 657.9343223060132 | 24 | 38 | 2288017 | 37745 | 2156240 | 04f37b900d62bb50499070aa035206f73ae1e4ec8bd33be8ac500b363ba88ed9 |
+
+| Case | Candidate image ID | Egress image ID | Grading image ID |
+| --- | --- | --- | --- |
+| ALG-001 | `sha256:cecdc3fcc527f5b0a45712f49fbb23d56fac49f000ec8af621228364e48dfa64` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` |
+| ALG-002 | `sha256:fe15ada7d466e5a4aa9708a406201c56f370eba344029f1e15b6728deb3b18ec` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` | `sha256:14124afddfa1c97d43c3e68fffa23a9c2531835984e2de68f043b56357aa1b1e` |
+| INT-001 | `sha256:13f81fdb46ffea78a3d98292b4f4f07196461dcfc4fda0e4e93e91582f312746` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` | `sha256:75428231f43e9d357052425439dbb041cc29cff2b5a22e5f8d964cddb7a89a70` |
+| FEAT-001 | `sha256:682cec55e94d5d6da84af6e7e55f16b35577bd364f910256af4bcc6be81068af` | `sha256:09653c30a388dbf9974d783c5e85d1ccc3df8d3cd52ce02f91c49abb2cc12407` | `sha256:40e23241672db02c05691a6da35cda6d793c11788990243f952197a3028e9472` |
+
+## v2-python-preview-dec
+
+**Draft v2 Python preview** · 2026-12-18 · six draft cases (FEAT-002, INT-002, INT-003, ALG-003, FEAT-003, ALG-004), one attempt per case per attempt series.
+
+This preview uses a different case set from v1 and grades submissions with a local private verifier instead of the v1 container grading. It is kept here only.
+
+Claude Sonnet 5.5 (Claude Code) was started three times: the initial series and retry1 and retry2. The initial series stopped at agent start in all six cases. In retry2, the runner graded and passed FEAT-002 and INT-003; ALG-003 ended as `invalid_submission` (`edit_outside_editable_paths`, added `starter/__pycache__` bytecode files); INT-002 ended as `infra_error` (`sandbox_cleanup_failed`); FEAT-003 and ALG-004 ended as `infra_error` (`agent_start_failed`). A separate preview summary marks the retry2 ALG-003 submission as passed after its own grading, but the runner record does not grade it.
+
+Office DeepSeek-V4.1-Flash-1214 (OpenCode 2.5.1, serving stack v1.4.5) ran in retry2, after the Sonnet retry2 series, and passed all six cases.
+
+| Attempt | Model configuration | Client | Case | Status | Reason | Tests passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Start (UTC) | Run manifest SHA-256 |
+| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | FEAT-002 | infra_error | agent_start_failed | — | 53.92755046900129 | — | — | — | — | — | 2026-12-18T07:33:37Z | 60496b28c314766637d1cc43f784d7399aa1d0b3a1066f4612d5d7133e6d0f96 |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | INT-002 | infra_error | agent_start_failed | — | 32.93179676900036 | — | — | — | — | — | 2026-12-18T07:34:32Z | 57b0b0ac94d1e603517df0362bbcceb34278d1cb92a059fb19df1a35af2eb51a |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | INT-003 | infra_error | agent_start_failed | — | 30.5273598190106 | — | — | — | — | — | 2026-12-18T07:35:06Z | b8aa15f641c6d1f23200c96110596389c5e41ebd1d1437130a2bad67b65e9b91 |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | ALG-003 | infra_error | agent_start_failed | — | 30.88317872202606 | — | — | — | — | — | 2026-12-18T07:35:38Z | 631343caa295c05cc0ba8121038bbbf927f285160ca5cf55a437d08a5f5f3c19 |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | FEAT-003 | infra_error | agent_start_failed | — | 30.524077549023787 | — | — | — | — | — | 2026-12-18T07:36:11Z | dec123e6297fb30511b5f9c6236d6bdfc3ac6c35c6f7b8d0dca35ec765628d6f |
+| initial | claude-sonnet-5-5 | claude-code (version not recorded) | ALG-004 | infra_error | agent_start_failed | — | 31.05553392699221 | — | — | — | — | — | 2026-12-18T07:36:42Z | 2931c82ad736711f6234d3d3a1fec4ec59bba3fd3db5338426ed1f77338e08de |
+| retry1 | claude-sonnet-5-5 | Claude Code 2.1.293 | FEAT-002 | infra_error | agent_start_failed | — | 59.67264959300519 | — | — | — | — | — | 2026-12-18T07:41:50Z | 3e51223937709b57b19ac6973cbeb89b93f789756b11e6e3fa499bea2a58877d |
+| retry1 | claude-sonnet-5-5 | Claude Code 2.1.293 | INT-002 | invalid_submission | edit_outside_editable_paths | — | 87.68600016197888 | 3 | 2 | 6 | 1345 | 18646 | 2026-12-18T07:42:50Z | 551c76908f0213655ff24651944c0aa2f835164f22cbf3500c0eb0bba3c23e89 |
+| retry1 | claude-sonnet-5-5 | Claude Code 2.1.293 | INT-003 | pass | graded | 92/92 | 97.20719903497957 | 3 | 2 | 6 | 971 | 24253 | 2026-12-18T07:44:19Z | e909777be61810f74c9be5ab65986beaaa71c1e031f13eaeed7e9ce91757f18c |
+| retry1 | claude-sonnet-5-5 | Claude Code 2.1.293 | ALG-003 | infra_error | sandbox_cleanup_failed | — | 71.90606313000899 | — | — | — | — | — | 2026-12-18T07:45:57Z | 91a6a6dd0924b276519b3317c2bdbeece7872d5e0d99ff87798c67902b4c7b83 |
+| retry1 | claude-sonnet-5-5 | Claude Code 2.1.293 | FEAT-003 | infra_error | sandbox_cleanup_failed | — | 213.73379946500063 | 4 | — | — | — | — | 2026-12-18T07:47:09Z | 86c0e4beeea788961f7cd40f2301dfb5775b2eeed37de67a2d76695e26e8dce3 |
+| retry1 | claude-sonnet-5-5 | claude-code (version not recorded) | ALG-004 | infra_error | agent_start_failed | — | 31.77921774299466 | — | — | — | — | — | 2026-12-18T07:50:47Z | 0de2f0cc92a97333cbb199b9552e8bd33e5deef9ef70888d489e3298da2ac7d5 |
+| retry2 | claude-sonnet-5-5 | Claude Code 2.1.293 | FEAT-002 | pass | graded | 80/80 | 91.7529596730019 | 3 | 2 | 6 | 3097 | 24681 | 2026-12-18T07:52:13Z | ece1c477882a5576f42cb244a14fd0bdecee3ae60210e661ce202b141fd2cc6b |
+| retry2 | claude-sonnet-5-5 | Claude Code 2.1.293 | INT-002 | infra_error | sandbox_cleanup_failed | — | 160.63505488898954 | — | — | — | — | — | 2026-12-18T07:53:45Z | e00dbeef5dba63f354b9c7fc842ce768f2114106c1f0c9734caecfa10ac15eee |
+| retry2 | claude-sonnet-5-5 | Claude Code 2.1.293 | INT-003 | pass | graded | 92/92 | 103.2186771070119 | 3 | 2 | 6 | 853 | 28138 | 2026-12-18T07:56:41Z | 25c365c4b3867c63efa556456c035e658abc1108e0887184da53bf1f6f41b5d6 |
+| retry2 | claude-sonnet-5-5 | Claude Code 2.1.293 | ALG-003 | invalid_submission | edit_outside_editable_paths | — | 105.66441032101284 | 3 | 2 | 6 | 2181 | 23532 | 2026-12-18T07:58:26Z | 6a2a62a8ceda23cae32ee902adddda1755014e18119729e51fcfb8adfc3f9d1e |
+| retry2 | claude-sonnet-5-5 | claude-code (version not recorded) | FEAT-003 | infra_error | agent_start_failed | — | 30.97458362398902 | — | — | — | — | — | 2026-12-18T08:00:14Z | 64c3874cd3a6afb622e3eec393302e5b64248a5a67fb3bdaef7d9183b8882532 |
+| retry2 | claude-sonnet-5-5 | claude-code (version not recorded) | ALG-004 | infra_error | agent_start_failed | — | 32.57783482098603 | — | — | — | — | — | 2026-12-18T08:00:51Z | e4af5f2f252000c1770631765bcaab878468bbbec323869a33c29cc102b54911 |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | FEAT-002 | pass | graded | 80/80 | 295.41503678500885 | 6 | 5 | 76207 | 14711 | 54496 | 2026-12-18T08:01:31Z | 0213f2c04756330cd42bb55f6fa8d993c8f579a6357b2014e9a376e3c1340ef8 |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | INT-002 | pass | graded | 91/91 | 155.4072853589896 | 7 | 11 | 59717 | 6617 | 48192 | 2026-12-18T08:06:27Z | 4cf59c875ec05da98298434233b3e2d7db91750d7a0c78003a92add41690ff17 |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | INT-003 | pass | graded | 92/92 | 134.32436531499843 | 5 | 4 | 38862 | 5351 | 28384 | 2026-12-18T08:09:03Z | bd2c4f41284f2749a8d3d85afdf107063018a8e28db3737d0f7e60fc7e53ec2a |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | ALG-003 | pass | graded | 100/100 | 264.4709570860141 | 9 | 9 | 125144 | 13785 | 104528 | 2026-12-18T08:11:18Z | fbf85925f3103eb987d8281ffd8721a77484f8781418cd27501a25ab524ede41 |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | FEAT-003 | pass | graded | 135/135 | 449.6510351939942 | 10 | 11 | 226994 | 25946 | 194560 | 2026-12-18T08:15:43Z | 6b60f8f6b6f69c2864b7278e74a0475e9390ae923499f987ed54d00049b95f26 |
+| retry2 | opencode-deepseek-v4.1-flash-1214 | OpenCode 2.5.1 | ALG-004 | pass | graded | 165/165 | 602.5454724179872 | 21 | 25 | 695386 | 36447 | 651600 | 2026-12-18T08:23:13Z | 78e16798e764fde3da4121b406400ba02e7f23ea21acc2c066be110228acaebd |
