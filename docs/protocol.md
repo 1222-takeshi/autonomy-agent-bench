@@ -4,7 +4,7 @@
 
 開発者が、Autoware等の実装バグ・統合バグ・機能追加をLLM agentへ任せられる範囲を測る。
 コードを生成できたかに加え、観測から原因を絞り、既存契約を保って変更し、再現可能な検証を残せたかを評価する。
-初期成果物は3系統のdraft台帳と静的validator。実行済みのベンチマークではない。
+初期版（v1 契約策定時点）の成果物は3系統のdraft台帳と静的validatorだった。現在のrunner・採点器・readyケース・実行記録・README主比較表の仕様と結果は、[README](../README.md)・[runner.md](runner.md)・[verify.md](verify.md)・[run-records.md](run-records.md) を参照する。
 
 ## Actors / Surfaces
 
@@ -56,7 +56,5 @@ runnerはhashを実データと照合し、candidateから参照解・grader・�
 
 ## Non-goals / Open questions / Handoff
 
-この初期版はagent runner、ROS/Autoware実行環境、case bundle、実採点器、モデル比較表を含まない。実車の妥当性認定にも使わない。
-未決: 対象Autoware revision、採用する既知不具合、初期ROS distro/RMW、総tokens/時間/tool予算、最初の比較モデル、artifact保管先。
-個別ケースは[#2](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2)・[#3](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3)・[#4](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4)で具体化する。
-次の実装はケース選定と参照/誤修正controlの再現から開始し、その証拠を使ってrunnerの採点境界を検証する。
+本ベンチマークは実車の妥当性認定には使わない。
+（以下は初期版 v1 契約策定時の履歴メモ）初期契約の段階では agent runner・ROS/Autoware実行環境・case bundle・実採点器・モデル比較表を範囲外とし、対象Autoware revision・既知不具合・初期ROS distro/RMW・予算・最初の比較モデル・artifact保管先を未決としていた。その後 [#2](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2)・[#3](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3)・[#4](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4) 等で具体化され、現行のrunner・採点器・実行記録・モデル比較表は [README](../README.md)・[runner.md](runner.md)・[verify.md](verify.md)・[run-records.md](run-records.md) に整備済みである。
