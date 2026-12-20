@@ -593,3 +593,87 @@ DGX Spark 1 台で arm64 イメージを使用。推論は vLLM（最大モデ�
 | FEAT-001 | t1 | pass | graded | 156/156 | 18/18 | 2166.7520392759907 | 37 | 47 | 3570284 | 41563 | 3434752 | 347ba5a6165696dd83eae0ef6ba2b6e7815c6b301bc1af4afe1dd48a1d6ad740 |
 | FEAT-001 | t2 | pass | graded | 160/160 | 18/18 | 2133.2416528610047 | 46 | 51 | 3410243 | 39623 | 3297280 | 7fe63b924af91cb359a739388c69e538a7501ed576c9796d01a5596dce9caa91 |
 | FEAT-001 | t3 | pass | graded | 170/170 | 18/18 | 1958.4117266799876 | 36 | 38 | 2997411 | 36433 | 2864896 | 324fd8a045fb54f55704bd78f3c8c5d1b07ca4f010010233cfe0c49481d5da77 |
+
+## flashnext-opencode-20261220
+
+**Qwen3.8-Flash-Next（FP4、DGX Spark 1 台）** · 2026-12-20 UTC · OpenCode 2.5.1（隔離 sandbox、native arm64）。
+
+要求モデルは `qwen3.8-flash-next-fp4`（`nvidia/Qwen3.8-Flash-Next-FP4-Local`、TensorFold）。設定記録は context 262144、parallel 4、KV fp8。ここでの1／2／4並列は評価クライアントの同時実行数。全36試行を採用し、再実行・除外・過去バッチとの混合はない。元記録は非公開に保管し、以下のSHA-256は改変していない各 `run.json` のhash。36件の保存hashと照合し、採点済み8件は `verify.json` のhash・判定・全テスト件数・採点入力hashを照合した。採点専用テストは `_grader` スイートを集計し、事前定義件数と一致するものだけを示す。
+
+1／2／4並列は8/12、0/12、0/12、計8/36合格。採点済みは8／0／0件、未採点は4／12／12件（計28件）で、採点不合格は0件。分母は予定試行数を維持し、未採点を解答不合格と扱わない。失敗・インフラエラーを含む36件の `duration_seconds` 算術平均は419.05806220530695秒。段階の経過時間やモデルの正常応答速度とは異なる。
+
+全28件の `infra_error` は `budget_metrics_missing`、`graded=false`、`verify=null`。うち27件はクライアントのログに `provider.internal` / `server_error` の `NoRoom` と再試行終了エラーがあり、agentプロセスはexit 1。推論バックエンド側の障害と判断し、解答の品質不良とはしない。容量不足の具体的原因（メモリ・KV・スロット等）はバックエンド内部ログがなく断定できない。残る1並列 INT-001 t2はagentプロセスexit 0で完了したが、egress応答1件が `incomplete=true`、予算指標が欠損して採点されなかった。これは計測・通信経路の基盤側の問題として扱い、欠損の発生箇所は未特定。chain.logのexit 3はrunnerの状態コードであり、agentプロセスのexitとは区別する。
+
+全36件で実行上限は4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回・上流request 200回、採点上限1,800秒。候補はネットワーク隔離container、外向き通信はegress経由のモデルAPIのみ、採点はネットワークなし。実応答モデルは採点済み8件で要求モデルと一致し、未採点28件の `agent.sandbox.response_model` はnull。cache読取は採点済み8件で計測、未採点28件は欠損。`—` は欠損で、観測できた部分値による補完はしない。
+
+各試行の保存済みlauncher（sandbox・OpenCode adapter・egress）の実ファイルhashを元マニフェストと照合した。ただしOpenCode Dockerfileの保存版はマニフェストの `files_sha256` に記録されておらず、追跡できない。arm64のケース別image IDは次のとおりで、2台構成とは異なる。クライアント設定・実効tool権限・入力・cache・採点環境の同等性を全比較行にわたり検証した順位表ではない。
+
+| Case | Candidate image ID | Egress / grader image ID |
+| --- | --- | --- |
+| ALG-001 | `sha256:16cde5a17ecb29240ee1cbaf131d402ccdac72382bf1e87171d1b0ce2b26f293` | `sha256:23afc8b57b4a0f1780eecc8b3200fc75ac768e6fb338cfc6ff916a450358dc4a` |
+| ALG-002 | `sha256:105d6c7c967e91cca82cc47d0b88d6e6ba87017c6e095ff77427c15be2c489b0` | `sha256:b4f02df3ee9f4ef4db81bd3fe5b5a1d62ba992862c7abe0e2f7a6f15130dab57` |
+| INT-001 | `sha256:9cf49dc774c8fb976f32a984a70e746fc8e7d7d60639c585d1f7168bd1471c34` | `sha256:40b5ce5b6b61cefdbd562c13e9a1a0c45d1d97d40d9b8720b6731fab53c5af76` |
+| FEAT-001 | `sha256:b5cc82aced37029d79f5c7d011484412d9e1ef8a74f37bf3774fbac323d649c1` | `sha256:1f6d7ae95db27913c3dbe867baf8119f193815dc19efe5ee1db284dde54ad4d5` |
+
+| 並列 | ALG-001 | ALG-002 | INT-001 | FEAT-001 | 合計 | 採点済み | 未採点 | 平均秒 (n=12) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3/3 | 3/3 | 2/3 | 0/3 | 8/12 | 8 | 4 | 1029.74 |
+| 2 | 0/3 | 0/3 | 0/3 | 0/3 | 0/12 | 0 | 12 | 138.35 |
+| 4 | 0/3 | 0/3 | 0/3 | 0/3 | 0/12 | 0 | 12 | 89.09 |
+
+### Flash Next・1 台・1 並列
+
+2026-12-20T10:36:34Z 開始、2026-12-20T14:02:31Z 終了（マニフェスト）。chain.logの段階経過は12,358秒。各試行の平均は1029.74081277808477秒（n=12）。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 43/43 | 8/8 | 618.5680680190271 | 42 | 46 | 1450930 | 28140 | 1386019 | 2006a3b9b97d156c6ae7ec8b368485000fdeb78b2727367d265d458bb76495b5 |
+| ALG-001 | t2 | pass | graded | 43/43 | 8/8 | 606.8302468339971 | 41 | 45 | 1387178 | 27865 | 1330670 | 975c5a805c3a5dfd46268921075b64062d794cae12e8536c3aaab9ab000b5696 |
+| ALG-001 | t3 | pass | graded | 43/43 | 8/8 | 688.9227885539876 | 50 | 55 | 1929174 | 32034 | 1863434 | cdb803fb57da03908aeb3cd0e36656bc0bdc86accaa79462b8269e18ef8f3531 |
+| ALG-002 | t1 | pass | graded | 134/134 | 11/11 | 890.4355162110005 | 67 | 75 | 3836002 | 36106 | 3739522 | f3b93562caf5fe85f73b9bf7b045a911ffd24813b4ab4e3ebbbed534fb8f6df0 |
+| ALG-002 | t2 | pass | graded | 134/134 | 11/11 | 911.790878609987 | 50 | 53 | 2743920 | 37608 | 2659846 | 6c208334b9b2805f35d19dd967983c0a122af9565f25908e38d44fe2a8af2670 |
+| ALG-002 | t3 | pass | graded | 134/134 | 11/11 | 876.1618284999859 | 47 | 52 | 2595705 | 34699 | 2516264 | 816f2a403e5591e2a35c7b5307fd41809a2e425040e404d83c8593eed479479b |
+| INT-001 | t1 | pass | graded | 42/42 | 16/16 | 1397.3415288910037 | 86 | 90 | 4781925 | 49927 | 4674254 | 5f86d681c0392b57f7afe09f7cef139b570309404acdb7a6ffa934537e9259a9 |
+| INT-001 | t2 | infra_error | budget_metrics_missing | — | — | 1685.578340426 | 95 | — | — | — | — | 310d09c4ec39d604d765b93dfc29213676e62fe719a2d1e31c9e842e0114b006 |
+| INT-001 | t3 | pass | graded | 42/42 | 16/16 | 1359.163210344006 | 72 | 84 | 4166205 | 51574 | 4065094 | 1159266f1e3e1c7471f6be13d635f480c9e5faa600f4428507ba2df1ff26dbc8 |
+| FEAT-001 | t1 | infra_error | budget_metrics_missing | — | — | 1574.6514591710002 | 51 | — | — | — | — | 5755bc186a5b07e846ef98abae6aed7541acb06474888f27198928b367fa1da6 |
+| FEAT-001 | t2 | infra_error | budget_metrics_missing | — | — | 890.5006030380027 | 31 | — | — | — | — | 9715a096463ddef362a391f9d4bf0562033deac186e8d5801ae8c100b0e18543 |
+| FEAT-001 | t3 | infra_error | budget_metrics_missing | — | — | 856.9452847390203 | 33 | — | — | — | — | 8294557512b5cc2def5be8bd03e364616ebe64812ea6e92270185bc6e588c354 |
+
+### Flash Next・1 台・2 並列
+
+2026-12-20T14:02:32Z 開始、2026-12-20T14:16:58Z 終了（マニフェスト）。chain.logの段階経過は866秒。各試行の平均は138.34597875658559秒（n=12）。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | infra_error | budget_metrics_missing | — | — | 89.44835782900918 | — | — | — | — | — | f5a9bdb0c39277156839e1ff91f7fd5811762293c3cf966be8ae5e602f504a7b |
+| ALG-001 | t2 | infra_error | budget_metrics_missing | — | — | 92.29524099401897 | — | — | — | — | — | 41ff113383f4c4d50dc0f2a0b8258460f36c0aaae146e8f5655db488839d8217 |
+| ALG-001 | t3 | infra_error | budget_metrics_missing | — | — | 87.34039107899298 | — | — | — | — | — | 243d3c4f800568eb13d49a1589f061ffd3b3d5c3ea1644cfbd630c0390ee9744 |
+| ALG-002 | t1 | infra_error | budget_metrics_missing | — | — | 86.63847965199966 | — | — | — | — | — | 4c15160bded986fc0ebf73577494102336742b8d6eecf444c59bd97f113a411c |
+| ALG-002 | t2 | infra_error | budget_metrics_missing | — | — | 86.98427223501494 | — | — | — | — | — | edbaec8279fa991d5fe6520df997191c967087bfb4ff1298dee3b73d403e0d59 |
+| ALG-002 | t3 | infra_error | budget_metrics_missing | — | — | 91.3037517349876 | — | — | — | — | — | edc2aaa6e706d46095183caf48147d492206fb399d0a6bfd2bb55c04dd79f398 |
+| INT-001 | t1 | infra_error | budget_metrics_missing | — | — | 89.44773747998988 | — | — | — | — | — | 549fcd11a3d8d3f2c534d6d029e688a977b1eb37d61d61929bc52e6053113e4e |
+| INT-001 | t2 | infra_error | budget_metrics_missing | — | — | 86.66282045200933 | — | — | — | — | — | 9599ab89bdba9c994e594dec6d2bf88fabe50b51a028cc282a7c90d2e3519415 |
+| INT-001 | t3 | infra_error | budget_metrics_missing | — | — | 87.33401339399279 | — | — | — | — | — | d4fba4abdd766d8d76b59cb37633c342d43fc9c1b0bd1f5c1cc8232a0c56fa84 |
+| FEAT-001 | t1 | infra_error | budget_metrics_missing | — | — | 437.68022874198505 | 11 | — | — | — | — | 5d4687dbdfdb1153623a62f1cb72c4291f1dd6bedf854bd4a6028c17b5f4dd14 |
+| FEAT-001 | t2 | infra_error | budget_metrics_missing | — | — | 314.06640577700455 | 10 | — | — | — | — | 7cf25df8fc5f03d71f4850b1c37d17de27e2fb5368b8fd6b78cc602cef763354 |
+| FEAT-001 | t3 | infra_error | budget_metrics_missing | — | — | 110.9500457100221 | — | — | — | — | — | d2d7ea64e013aeb3f7b6c114f1d1dd2d3dc210510956aa7423e5e956b175089a |
+
+### Flash Next・1 台・4 並列
+
+2026-12-20T14:16:58Z 開始、2026-12-20T14:21:33Z 終了（マニフェスト）。chain.logの段階経過は275秒。各試行の平均は89.08739508125048秒（n=12）。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | infra_error | budget_metrics_missing | — | — | 89.0719189500087 | — | — | — | — | — | 4cdc5136f6d445495236bbf7aaf0279fe2ab2fbe7bf66473dcc93e813213606b |
+| ALG-001 | t2 | infra_error | budget_metrics_missing | — | — | 92.38822268901276 | — | — | — | — | — | 734385048b934e3edbd4bb3595b4e298974e2ab2eda86cd88f9908eff8113316 |
+| ALG-001 | t3 | infra_error | budget_metrics_missing | — | — | 95.03626093699131 | — | — | — | — | — | 1227f0e0842690e55be3c6169e16b9d4bef0de9410c47f683554bbb30a78ff12 |
+| ALG-002 | t1 | infra_error | budget_metrics_missing | — | — | 88.43798965399037 | — | — | — | — | — | 9a94f40a733c71a49f0fe06a8ac225fd8463073a230f6208db21c08afb086e1e |
+| ALG-002 | t2 | infra_error | budget_metrics_missing | — | — | 89.19223003200023 | — | — | — | — | — | e4308bc2f9c5ad4163e16728fb7dbe9628d33dccb508f0a018b6011fc5d280e9 |
+| ALG-002 | t3 | infra_error | budget_metrics_missing | — | — | 89.68041780299973 | — | — | — | — | — | f2a8a9255364678e90ebddc2a8309db61a9cbd4d452fe095fc960c48bab95054 |
+| INT-001 | t1 | infra_error | budget_metrics_missing | — | — | 90.39240050999797 | — | — | — | — | — | 14eaae1145dfbec32d7b5e0519491bd5f794949e55d4f21d7e5fb2ce0cb5202a |
+| INT-001 | t2 | infra_error | budget_metrics_missing | — | — | 85.4778911669855 | — | — | — | — | — | 38e71031e64715e3a95c784c6e14321c413f6e96267998ecbc56227be8216968 |
+| INT-001 | t3 | infra_error | budget_metrics_missing | — | — | 85.02196876201197 | — | — | — | — | — | 9c9a45b2a0f502bda7bfac5537dcc5a7a3c5db542cc5aa41fee94d3fbf21f314 |
+| FEAT-001 | t1 | infra_error | budget_metrics_missing | — | — | 90.12802774400916 | — | — | — | — | — | c8348b656302434fcd82f8bbf0281e9f6f3a660945a0d34ae35453681cdea958 |
+| FEAT-001 | t2 | infra_error | budget_metrics_missing | — | — | 90.98549518999062 | — | — | — | — | — | 69c918aaf1092de58d2a0677a5356bcdad6400084459c3174b69c42e562a98c0 |
+| FEAT-001 | t3 | infra_error | budget_metrics_missing | — | — | 83.23591753700748 | — | — | — | — | — | f94bec00b39e5e42682261aa8e2244e21091a2c84e01e8efd2ff5509a54ec696 |
