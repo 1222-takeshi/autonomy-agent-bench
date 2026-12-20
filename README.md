@@ -30,7 +30,7 @@ Historical configurations with actual repository records are kept separately. Th
 | Model / configuration | Client | Recorded passes / attempts | Record (UTC) |
 | --- | --- | ---: | --- |
 | Ornith 1.5 35B-A3B (NVFP4) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-oct) |
-| Ornith 1.5 35B-A3B (NVFP4, 128K) | Claude Code (Docker) | 6/12 | [2026-10](docs/run-records.md#ornith-128k-oct) |
+| Ornith 1.5 35B-A3B (NVFP4, 128K) | Claude Code (Docker) | 7/12 | [2026-10](docs/run-records.md#ornith-128k-oct) |
 | Ornith 1.5 122B (EXL3) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-122b-oct) |
 | Qwen3.8 Flash Next (FP4) | Claude Code (Docker) | 11/12 | [2026-10](docs/run-records.md#qwen38-oct) |
 | Claude Haiku 5.5 | Claude Code (host) | 12/12 | [2026-10](docs/run-records.md#haiku-oct) |
