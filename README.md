@@ -4,22 +4,39 @@
 
 A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-## Model Comparison & Operating Policy (Updated 26/12/19)
+## Main Comparison Table (Updated 2026-12-20)
 
-A comparison table requires at least two configurations that are reproducible from the original records, with complete grading and required metrics for all four cases. Per case, the candidate image IDs, inputs, candidate resource limits (including CPU and memory), isolation, grading inputs and environment, shared budget limits and counting units, and attempt counts must match. Each table shows the client name and version in a dedicated **Client** column. The original records must demonstrate equivalent effective tool permissions (available tools, allowed operations, and restrictions) and equivalent evaluation conditions across all configurations, including those using different clients. Configurations using the same client must use the same version. For an isolated launcher configuration, every attempt must record the same upstream response model, which the table must identify. See the [benchmark invariants](AGENTS.md#benchmark-invariants).
+The owner's active models are shown together below. Each concurrency column covers the same four cases (ALG-001, ALG-002, INT-001, FEAT-001), with three attempts per case: 12 attempts per column, 36 across all three. Values are passes / scheduled attempts, including infrastructure failures in the denominator; they are not passes / graded attempts. `-` means unmeasured, unrecorded, or no complete batch of the required size. Results are an operational overview; client, hardware and container differences below prevent a controlled model-only ranking. See the [publication policy](AGENTS.md#benchmark-invariants).
 
-Use the [run records archive](docs/run-records.md) exclusively for runs with incomplete grading, missing measurements or records, stopped or failed preflight checks, unreproducible configurations, or no comparison partner with matching conditions and denominators. No set currently qualifies for the comparison table.
+| Model | Nodes | Client | 1x /12 | 2x /12 | 4x /12 | Total /36 | Avg Time |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [DeepSeek-V4.1-Flash-1214 (EXL3)](docs/run-records.md#office-deepseek-opencode-dec) | Office 2-node Spark | OpenCode 2.5.1 | 12/12 | - | - | - | 465.42 s (n=12) |
+| [DeepSeek-V4-Flash-Vision-Exp](docs/run-records.md#office-vision-opencode-20261220) | Office 2-node Spark | OpenCode 2.5.1 | 11/12 | 12/12 | 12/12 | 35/36 | 976.41 s (n=36) |
+| [DeepSeek-V4.1-Flash-1214 (EXL3 1.55bpw)](docs/run-records.md#home-deepseek-opencode-p1-dec) | Home 1-node Spark | OpenCode 2.5.1 | 12/12 | 12/12 | 12/12 | 36/36 | 799.93 s (n=36) |
+| [Qwen4-35B-A3B](docs/run-records.md#home-qwen4-20261219) | Home 1-node Spark | OpenCode 2.5.1 | 12/12 | 11/12* | 11/12 | 34/36* | 1316.93 s (n=36) |
+| Qwen3.8-Flash-Next (FP4) | Home 1-node Spark | - | - | - | - | - | - |
+| [Claude Sonnet 5.5](docs/run-records.md#sonnet-oct) | Cloud | Claude Code (version -; host) | 12/12 | - | - | - | 161.79 s (n=12) |
 
-The OpenCode 2.5.1 runs of DeepSeek-V4.1-Flash-1214 on two office DGX Sparks (starting 2026-12-18 UTC) and on one home DGX Spark with EXL3 1.55bpw (starting 2026-12-19 UTC) are kept only in the run records archive:
+- **Timing:** arithmetic mean of recorded `duration_seconds` per attempt, including failed and infrastructure attempts; `n` is the number with measured time. It is not stage elapsed time or throughput. Office Flash and Sonnet average only their 12-attempt sequential batches; the other measured rows average 36 attempts.
+- **Office Flash:** starts 2026-12-18 UTC. Its [2x and 4x batches](docs/run-records.md#office-deepseek-opencode-parallel-dec) have only four attempts each and cannot fill `/12` columns or a `/36` total. No scaling or extrapolation is applied.
+- **Vision:** starts 2026-12-20 UTC. Only run IDs ending in `-r2` are included (35 passes, one graded failure); the earlier 36 `agent_start_failed` attempts are a separate batch. Requested and actual response model: `deepseek-v4-flash-vision-exp`. Phase means (1x / 2x / 4x) are 673.10 / 854.17 / 1401.95 s. These are code-agent cases, not a separate image-input evaluation.
+- **Home:** Flash starts 2026-12-19 UTC; its [parallel records](docs/run-records.md#home-deepseek-opencode-parallel-dec) complete the 36 attempts. Qwen4 starts 2026-12-19 UTC, uses NVFP4 and arm64 images that differ from the office images. *Qwen4 has one ungraded infrastructure error at 2x and one graded failure at 4x: graded counts are 12 / 11 / 12, 35 total; the table retains fixed attempt denominators. Its cache-read tokens are unmeasured. The current home Qwen3.8 run is in progress/unmeasured; its client and results are unrecorded here. Historical Qwen3.8 results below are not substituted.
+- **Conditions and provenance:** OpenCode runs use isolated candidate containers (4 CPU, 8 GiB), a 3,600 s wall budget, 128,000 output tokens, 200 model-emitted tool calls and 200 upstream requests per attempt; grading timeout is 1,800 s. Saved OpenCode Dockerfile provenance is incomplete. Sonnet is an October 2026 cloud-model run using Claude Code on the host, with client version and saved launcher unavailable. Tool permissions, isolation, image IDs, cache and execution conditions are not established as equivalent across all rows. These limitations remain visible rather than suppressing measured results; per-attempt values, UTC dates and manifest SHA-256 hashes are in the linked archive.
 
-- [Office two-Spark run, sequential, 12 attempts](docs/run-records.md#office-deepseek-opencode-dec)
-- [Home one-Spark run, sequential, 12 attempts](docs/run-records.md#home-deepseek-opencode-p1-dec)
-- [Home one-Spark runs at concurrency 2 and 4, 12 attempts each](docs/run-records.md#home-deepseek-opencode-parallel-dec)
-- [Office two-Spark runs at concurrency 2 and 4, 4 attempts each](docs/run-records.md#office-deepseek-opencode-parallel-dec)
+### Reference results
 
-The two sequential runs match each other on the recorded client version, upstream response model, per-case candidate, egress and grading image IDs, bundle, grading-test and prompt hashes, saved launcher and adapter hashes, resource limits, budgets, and attempt counts. They are still archived rather than listed in a comparison table, because the saved run copies do not include the OpenCode agent Dockerfile and the manifests do not identify a separately stored build copy of it. [The OpenCode documentation](docs/opencode.md#比較手順と検証範囲) excludes such attempts from the comparison table. The concurrent runs also differ in concurrency and, for the office runs, in attempts per case, so they are archived separately and are not combined with the sequential runs.
+Historical configurations with actual repository records are kept separately. These totals use their original denominators, not the main table's `/36`; client versions are unrecorded. Hardware node counts are not inferred.
 
-When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
+| Model / configuration | Client | Recorded passes / attempts | Record (UTC) |
+| --- | --- | ---: | --- |
+| Ornith 1.5 35B-A3B (NVFP4) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-oct) |
+| Ornith 1.5 35B-A3B (NVFP4, 128K) | Claude Code (Docker) | 6/12 | [2026-10](docs/run-records.md#ornith-128k-oct) |
+| Ornith 1.5 122B (EXL3) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-122b-oct) |
+| Qwen3.8 Flash Next (FP4) | Claude Code (Docker) | 11/12 | [2026-10](docs/run-records.md#qwen38-oct) |
+| Claude Haiku 5.5 | Claude Code (host) | 12/12 | [2026-10](docs/run-records.md#haiku-oct) |
+| DeepSeek V4.1 Flash 1214 (1-bit, 32K) | Claude Code (Docker) | 0/4 | [2026-12-16](docs/run-records.md#deepseek-1bit-32k) |
+
+When adding a benchmark case, run it on the other active models under the same settings. Retain older records in the archive.
 
 ## Cases
 

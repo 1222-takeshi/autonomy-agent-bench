@@ -40,6 +40,6 @@ amd64では `--platform linux/amd64` を指定する。docker inspectでIDとpla
 
 ## 比較表の条件
 
-再構築したarm64イメージの記録を、既存amd64 image IDの記録と同じ比較表へ混ぜない。比較する全構成でケースごとのimage ID・platform・入力・試行数・資源上限・隔離境界・実効ツール権限・採点環境・共通予算を一致させる。同じクライアントは版も揃え、専用Client列を設ける。全必須ケースの全試行が採点済みで、モデル・設定・保存版イメージ・マニフェストSHA-256・合否・テスト数・時間・ターン・ツール回数・入出力とcache読取token数から再現できる比較対象が2構成以上必要。隔離ランチャーは全応答の実モデルも一致させる。
+arm64とamd64の記録は、platformとimage IDの差を明示してREADME主比較表へ併記できる。同じケースの入力・試行数・資源上限・隔離境界・実効tool権限・採点環境・予算の違いや未確認点を注記し、条件の同等性を推定しない。クライアント名・版の専用列を設け、未記録の版は `-` とする。
 
-条件未達・欠損・未検証の記録は [run-records](run-records.md) だけに保管し、README比較表への例外掲載はしない。詳細はAGENTS.mdのBenchmark invariantsを適用する。
+主比較表の各並列列は必須4ケース各3試行の /12、3段階合計は /36 を維持する。未計測・所定件数未満は `-` とし、外挿しない。証跡不足やcache未計測は行全体の除外理由とせず、[run-records](run-records.md)に各試行の結果・指標・SHA-256・条件差・欠損を残す。詳細は[AGENTS.mdのBenchmark invariants](../AGENTS.md#benchmark-invariants)を適用する。

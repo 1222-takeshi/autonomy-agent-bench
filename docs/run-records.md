@@ -6,7 +6,7 @@
 
 記録の日付は、元の実行マニフェストの開始時刻（`start_utc`）に合わせて UTC で表記しています。JST は UTC より9時間進んでいるため、UTC で15時以降に始まった実行は JST では翌日になります。
 
-テストの分数は合格件数／総件数です。採点専用テストは、必須スイートの件数が事前定義と一致した場合に掲載しています。キャッシュ読取はクライアントの最終結果を参照し、SHA-256 は元の実行マニフェストを指します。記録形式は [runner の実行記録](runner.md#実行記録)を参照してください。
+テストの分数は合格件数／総件数です。採点専用テストは、必須スイートの件数が事前定義と一致した場合に掲載しています。キャッシュ読取はクライアントの最終結果または記録された egress 集計を参照し、SHA-256 は元の実行マニフェストを指します。記録形式は [runner の実行記録](runner.md#実行記録)を参照してください。
 
 2026年10月の Claude Haiku 5.5 と Claude Sonnet 5.5 は、実行時に使用した専用ランチャーの保存版を確認できていません。
 
@@ -338,7 +338,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 逐次実行、4 ケース各 3 試行（計 12 試行）。クライアントは OpenCode 2.5.1（隔離 sandbox）。要求モデルと全試行の実応答モデルは `DeepSeek-V4.1-Flash-1214`。agent コンテナの上限は 4 CPU・8 GiB。予算は壁時計 3,600 秒、出力 128,000 トークン、ツール呼び出し 200 回（計数単位: model-emitted call）、上流リクエスト 200 回。採点の上限は 1,800 秒。全 12 試行が採点に合格した。最初の試行の開始から最後の試行の終了までは 5,597 秒。
 
-この構成は [自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と、記録されたクライアント版、実応答モデル、ケースごとの候補・egress・採点イメージ ID、bundle・採点テスト・プロンプトのハッシュ、保存された launcher・adapter・egress のハッシュ、資源上限、予算、試行数が一致する。ただし保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表へは掲載しない。
+この構成は [自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と、記録されたクライアント版、実応答モデル、ケースごとの候補・egress・採点イメージ ID、bundle・採点テスト・プロンプトのハッシュ、保存された launcher・adapter・egress のハッシュ、資源上限、予算、試行数が一致する。ただし保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -368,7 +368,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 逐次実行、4 ケース各 3 試行（計 12 試行）。クライアントは OpenCode 2.5.1（隔離 sandbox）。要求モデルと全試行の実応答モデルは `DeepSeek-V4.1-Flash-1214`。agent コンテナの上限は 4 CPU・8 GiB。予算は壁時計 3,600 秒、出力 128,000 トークン、ツール呼び出し 200 回（計数単位: model-emitted call）、上流リクエスト 200 回。採点の上限は 1,800 秒。全 12 試行が採点に合格し、違反と予算超過はなかった。段階全体の所要時間は 6,925.85 秒（115.4 分）。
 
-[会社 2 台の逐次実行](#office-deepseek-opencode-dec) と上記の記録項目が一致するが、保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表へは掲載しない。ケースごとのイメージ ID は会社 2 台の表と同じ。
+[会社 2 台の逐次実行](#office-deepseek-opencode-dec) と上記の記録項目が一致するが、保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。ケースごとのイメージ ID は会社 2 台の表と同じ。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -461,7 +461,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 各段階は 4 ケース各 3 試行、計 12 試行。候補コンテナの上限は 4 CPU・8 GiB。試行あたりの予算は壁時計 3,600 秒、出力 128,000 トークン、モデルが発行するツール呼び出し 200 回、上流リクエスト 200 回。採点の上限は 1,800 秒。ケースごとのイメージ ID と入力のハッシュは 3 段階で一致した。
 
-3 段階は 2026-12-19T19:08:49Z（2026-12-20 04:08:49 JST）に終了。全 36 試行の内訳は合格 34、採点不合格 1、未採点 1。`—`は採点結果または指標の記録がないことを示す。キャッシュ読取トークンは全試行で未計測。OpenCode 用 Dockerfile の実行時の保存版を元マニフェストから特定できないため、実行記録アーカイブへの掲載にとどめる。
+3 段階は 2026-12-19T19:08:49Z（2026-12-20 04:08:49 JST）に終了。全 36 試行の内訳は合格 34、採点不合格 1、未採点 1。`—`は採点結果または指標の記録がないことを示す。キャッシュ読取トークンは全試行で未計測。OpenCode 用 Dockerfile の実行時の保存版を元マニフェストから特定できないため、README 比較表にはこの欠損と未採点件数を注記して掲載する。
 
 | Case | Candidate image ID | Egress image ID | Grading image ID |
 | --- | --- | --- | --- |
@@ -526,3 +526,70 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | t1 | pass | graded | 173/173 | 18/18 | 1740.4279675809958 | 41 | 61 | 4086417 | 53940 | — | 7dcba323b0b8198ccc864005f94221f366b9372779f0ed63915695e33d4735b7 |
 | FEAT-001 | t2 | pass | graded | 149/149 | 18/18 | 2645.5803995909955 | 54 | 69 | 6206348 | 85229 | — | 78ecb89560e4c15b5c125864b47e6acd41a6d664c87d3d2c15de731b0ad8b7e7 |
 | FEAT-001 | t3 | pass | graded | 166/166 | 18/18 | 1701.8718002069945 | 47 | 56 | 4948599 | 51271 | — | 442e1ab7a54824b51ed0704d91775732d867ffc46d17f6799f6338a33cf740e5 |
+
+## office-vision-opencode-20261220
+
+**DeepSeek-V4-Flash-Vision-Exp（会社 DGX Spark 2 台）** · 2026-12-20 UTC · OpenCode 2.5.1（隔離 sandbox）。
+
+元記録の論理保存先は `opencode-office-vision-20261220/p{1,2,4}/<case>/<run-id>/`。各段階で run ID が `-r2` で終わるものだけを選び、必須4ケース各3試行、計12件ずつであることを確認した。15:39 JST の初回バッチ36件はすべて `agent_start_failed` で、今回の再実行集計には含めない。rawは変更せず非公開に保管する。
+
+要求モデルと全36試行の実応答モデルは `deepseek-v4-flash-vision-exp`。候補は4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回、上流request 200回、採点上限1,800秒。候補・egress・採点のimage IDは[会社Flashの記録](#office-deepseek-opencode-dec)とケースごとに一致する。OpenCode Dockerfileの保存証跡は不完全で、クライアント・コンテナ・cache等の条件差はREADMEに注記する。
+
+1／2／4並列は11/12、12/12、12/12、計35/36合格。全36件が採点済み。1並列 ALG-001 t2 は `task_fail`（全テスト36/40）。平均時間は各試行の `duration_seconds` の算術平均で、段階の経過時間ではない。失敗も含む36件平均は 976.4072071770833 秒（READMEは小数第2位に丸める）。全36件のverify.jsonは元マニフェストのSHA-256と照合済み。採点専用テストは `_grader` スイートを集計し、事前定義件数8／11／16／18との一致を確認した。以下のSHA-256は各run.jsonそのもののhash。
+
+### 会社 2 台・1 並列
+
+12 試行、採点済み 12 件、合格 11 件。2026-12-20T06:40:26Z 開始、2026-12-20T08:55:08Z 終了。平均時間は 673.099592055 秒。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 41/41 | 8/8 | 472.75520233699353 | 30 | 33 | 556138 | 17049 | 523520 | 4e9234d1a6948d2dd6aa9e90caa892cda10d4c5c4452ff00107328e7fac8e6a8 |
+| ALG-001 | t2 | task_fail | graded | 36/40 | 4/8 | 224.8238011420035 | 13 | 16 | 124149 | 8578 | 108544 | 21c328d4e6c0a2a0d93a5a8ba97a2fe6d4551e8ae5ed2448d0ffa9a42f27b847 |
+| ALG-001 | t3 | pass | graded | 41/41 | 8/8 | 419.3870286750025 | 29 | 31 | 532655 | 16874 | 498688 | 92d8495255ce9fa739276047dce0daab0f37a645f047bf0930a9eec496d57b8c |
+| ALG-002 | t1 | pass | graded | 131/131 | 11/11 | 625.6189014920092 | 31 | 34 | 1450531 | 16330 | 1381376 | 32a2fee8a498239805c5dcc01c73be1fcdca4b4d4983aadb13f7d95ed1c1b664 |
+| ALG-002 | t2 | pass | graded | 131/131 | 11/11 | 517.4158833690017 | 27 | 28 | 914237 | 15395 | 860672 | d158c7c9f78799b5998d90400a6926dff7e8482f865e65a4e38fdcc90a4a37c3 |
+| ALG-002 | t3 | pass | graded | 130/130 | 11/11 | 678.3397857569944 | 35 | 36 | 1458936 | 20978 | 1400320 | b6580c98eabf299e3272a900a68a289ff5bb616d0e065f6ed8d2eeea6de5cc70 |
+| INT-001 | t1 | pass | graded | 39/39 | 16/16 | 882.7720470570057 | 49 | 52 | 1904094 | 27533 | 1836032 | a71a3b0ad8e602a9c8442f9c8212e7a5b074b6fc0f5b797ab5db60f2f0d9521c |
+| INT-001 | t2 | pass | graded | 39/39 | 16/16 | 684.8952477729908 | 44 | 46 | 1807674 | 22597 | 1740032 | 4731b4e4ea0ef52fdc935ecd246c8bc70e6407593f43c0c54a68e81713397293 |
+| INT-001 | t3 | pass | graded | 39/39 | 16/16 | 691.700497525002 | 40 | 48 | 1567912 | 23227 | 1507328 | 717b72b2e1c61345dc33349b8cebe568a863c5c43600d42df1c97fc517b24211 |
+| FEAT-001 | t1 | pass | graded | 156/156 | 18/18 | 1090.0363317589945 | 44 | 47 | 4697895 | 39792 | 4546816 | b0139aef7a32fa39a446898a478836589b799668a88e152c45e74079b2f2b83d |
+| FEAT-001 | t2 | pass | graded | 158/158 | 18/18 | 924.152711970004 | 35 | 38 | 2476811 | 33624 | 2381056 | ae0050b8db99b50e6e701ed3475a0fc29069150bb07f16d74b0dbe087b48f377 |
+| FEAT-001 | t3 | pass | graded | 156/156 | 18/18 | 865.2976658039988 | 37 | 44 | 1489257 | 32797 | 1423104 | 0eaaaa602e6f329344a08cc191d270757b36bca9d5622f1cdd200564e247a71e |
+
+### 会社 2 台・2 並列
+
+12 試行、採点済み 12 件、合格 12 件。2026-12-20T08:55:08Z 開始、2026-12-20T10:23:27Z 終了。平均時間は 854.1737830220845 秒。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 42/42 | 8/8 | 583.6491375950136 | 28 | 31 | 482040 | 17019 | 446464 | 4a72937e0a6fb1e06460082f684dc22950de8ad04ab7afd7aa131c5c2c576119 |
+| ALG-001 | t2 | pass | graded | 41/41 | 8/8 | 405.2019233269966 | 22 | 23 | 312315 | 12130 | 287232 | e5026bc1488cd7d1e3fd95f58cf3df8cc4522e2a811b29dc43b573078dae0528 |
+| ALG-001 | t3 | pass | graded | 41/41 | 8/8 | 646.4300449619914 | 47 | 50 | 1052325 | 24400 | 1008128 | 51144dd51914370749b7ed677e5201a0b48d3c93d7ad09885b46c85c6d005365 |
+| ALG-002 | t1 | pass | graded | 130/130 | 11/11 | 783.6590792380011 | 34 | 34 | 891745 | 18377 | 843776 | 8e065db468e3b16be0c823f688158f865bd7f7332b5af8af401e25d10637d1d0 |
+| ALG-002 | t2 | pass | graded | 131/131 | 11/11 | 717.3502899730083 | 28 | 28 | 1033659 | 16819 | 976896 | 8223170ca37a8830a7985d644c72a406c6d8777e043844632890df7c4b501435 |
+| ALG-002 | t3 | pass | graded | 131/131 | 11/11 | 729.5663084120024 | 32 | 32 | 1119636 | 17692 | 1067776 | 9aafef7b3c9381c65a63c46e68f33e8d35dfe53918d2735921cbdebb6b8ee5bf |
+| INT-001 | t1 | pass | graded | 39/39 | 16/16 | 1062.1717561599944 | 44 | 48 | 1447892 | 23940 | 1392640 | 2c7e286744c9080f75314514c774bad34bb682f3f82eb0f3e652034b148c4fca |
+| INT-001 | t2 | pass | graded | 39/39 | 16/16 | 858.727302808009 | 43 | 51 | 1694922 | 21967 | 1635328 | 70bbb1f6d0dfafd418638205d1d687fc7366ac7de746cd58d345734fc7af86bf |
+| INT-001 | t3 | pass | graded | 39/39 | 16/16 | 907.6796787439962 | 47 | 53 | 1537747 | 23220 | 1483264 | 2b6f939be48d35ef65b410eb216b5b5b72da9c5a8ee48cf0ffdd787e97b8feb1 |
+| FEAT-001 | t1 | pass | graded | 155/155 | 18/18 | 1044.706948356994 | 39 | 38 | 2339963 | 26506 | 2251776 | a8e745ed38779857b753f4d74193497925cca03aceddd201fba5b648dd33d739 |
+| FEAT-001 | t2 | pass | graded | 149/149 | 18/18 | 1216.2012631590042 | 37 | 45 | 2564255 | 34174 | 2459136 | d6c1fa4056081e8c939893366f454b41a9200e4b06780936c3cff9af8de43963 |
+| FEAT-001 | t3 | pass | graded | 169/169 | 18/18 | 1294.7416635300033 | 36 | 40 | 3140246 | 40561 | 3025408 | 7c86b88d2d56dceb085f8fc36d97f45740689c528edf206f1980d8777d53d898 |
+
+### 会社 2 台・4 並列
+
+12 試行、採点済み 12 件、合格 12 件。2026-12-20T10:23:28Z 開始、2026-12-20T11:39:05Z 終了。平均時間は 1401.9482464541652 秒。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 41/41 | 8/8 | 1079.3069226919906 | 46 | 47 | 1025016 | 22522 | 980224 | 5c0a3cf57dc8a722b37db70e8c0ed56b4efb5dbc41b44741f030dc697c58b03e |
+| ALG-001 | t2 | pass | graded | 41/41 | 8/8 | 799.1832467010099 | 25 | 30 | 459241 | 17068 | 424192 | e10262edc5bd56b26b89d995bc4938cf8a9a962643ea83869848b51abe3c1584 |
+| ALG-001 | t3 | pass | graded | 41/41 | 8/8 | 523.27379500799 | 35 | 37 | 733754 | 19459 | 695808 | 8a1ca77f46b326bce004197d6d94d569fff05e42175a67df7dd56616a2d8e5be |
+| ALG-002 | t1 | pass | graded | 131/131 | 11/11 | 844.4108283370006 | 28 | 32 | 1258211 | 13137 | 1198080 | e99fe9df74ad789f64db540f74352691d3ec4e973ed1f4b393c4ad363d13ba4d |
+| ALG-002 | t2 | pass | graded | 131/131 | 11/11 | 1046.8036754290079 | 34 | 38 | 1376913 | 17006 | 1312000 | 5d1be1ca092aef5c0b4ae61645f7d70b16b50c62bb502fc611358fb422014496 |
+| ALG-002 | t3 | pass | graded | 130/130 | 11/11 | 1316.614785422993 | 51 | 54 | 3513743 | 24713 | 3419392 | d309748d7a0da5fd96528995cb879981b8c4b9abcc4197408042bb7178df5b01 |
+| INT-001 | t1 | pass | graded | 39/39 | 16/16 | 1378.7450353950117 | 42 | 46 | 1177552 | 21562 | 1131264 | 446f2fe2abf9c0cd3cd77765c0d537a72bc28d6e2def82b9224663937da6c01b |
+| INT-001 | t2 | pass | graded | 40/40 | 16/16 | 1334.5335192560015 | 49 | 57 | 1641347 | 22281 | 1587712 | 2b2729add3113fc6ead00c04144999ea30b49ca63d03884e4b0e32f4f5d815c8 |
+| INT-001 | t3 | pass | graded | 39/39 | 16/16 | 2242.1017303919944 | 75 | 81 | 3554793 | 41395 | 3471872 | 6d858d660cf6ea1b6fe3290b26cb91521ec930f94d93dd8a97aa5f6967a44ec0 |
+| FEAT-001 | t1 | pass | graded | 156/156 | 18/18 | 2166.7520392759907 | 37 | 47 | 3570284 | 41563 | 3434752 | 347ba5a6165696dd83eae0ef6ba2b6e7815c6b301bc1af4afe1dd48a1d6ad740 |
+| FEAT-001 | t2 | pass | graded | 160/160 | 18/18 | 2133.2416528610047 | 46 | 51 | 3410243 | 39623 | 3297280 | 7fe63b924af91cb359a739388c69e538a7501ed576c9796d01a5596dce9caa91 |
+| FEAT-001 | t3 | pass | graded | 170/170 | 18/18 | 1958.4117266799876 | 36 | 38 | 2997411 | 36433 | 2864896 | 324fd8a045fb54f55704bd78f3c8c5d1b07ca4f010010233cfe0c49481d5da77 |
