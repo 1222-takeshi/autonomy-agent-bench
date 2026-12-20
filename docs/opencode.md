@@ -65,12 +65,12 @@ NDJSON の `step_finish.part.tokens.input/output` は transcript の解析対象
 
 ## 比較手順と検証範囲
 
-同じ catalog・ケース別試行数・bundle・採点テスト・package・採点 image を使う。候補 image ID、CPU・メモリ、隔離境界、実効ツール権限と実行条件を全構成で揃え、壁時計・出力 tokens・ツール回数・上流試行数の上限と計数単位を一致させる。ツール回数はモデルが発行した呼び出し1回で、shell 内の各操作を別々に数えない。同じ OpenCode 版を使い、ホスト型とローカル型を切り替えても同一候補 image ID を使う。
+統制した比較では同じ catalog・ケース別試行数・bundle・採点テスト・package・採点 image を使う。候補 image ID、CPU・メモリ、隔離境界、実効ツール権限と実行条件を全構成で揃え、壁時計・出力 tokens・ツール回数・上流試行数の上限と計数単位を一致させる。ツール回数はモデルが発行した呼び出し1回で、shell 内の各操作を別々に数えない。同じ OpenCode 版を使い、ホスト型とローカル型を切り替えても同一候補 image ID を使う。
 
-run ID は毎回新しくする。`prompt.md` と入力 hash・予算、`sandbox.json` の実測 CLI 版・image ID・limits、`sandbox/` の保存版 launcher・adapter・egress を照合する。現実装が自動保存する Dockerfile は Claude Code 用と Codex 用だけで、OpenCode 用は含まれない。OpenCode 用 Dockerfile はビルド時の内容と SHA-256 を別途非公開で保管し、元マニフェストからその保存版を特定できるようにする。この証跡が欠ける試行は README 比較表へ掲載しない。`info` に量子化、推論基盤と版、variant、context・出力上限、hardware、seed、cache 条件を記録する。全試行の `agent.sandbox.response_model` が同じ実応答モデルであることを確認し、要求モデルも残す。Chat 応答のモデルは全生成応答で特定・一致できなければ `null` となる。
+run ID は毎回新しくする。`prompt.md` と入力 hash・予算、`sandbox.json` の実測 CLI 版・image ID・limits、`sandbox/` の保存版 launcher・adapter・egress を照合する。現実装が自動保存する Dockerfile は Claude Code 用と Codex 用だけで、OpenCode 用は含まれない。OpenCode 用 Dockerfile はビルド時の内容と SHA-256 を別途非公開で保管し、元マニフェストからその保存版を特定できるようにする。この証跡が欠ける場合は再現性の制約として README と実行記録に注記し、測定済み結果は掲載できる。`info` に量子化、推論基盤と版、variant、context・出力上限、hardware、seed、cache 条件を記録する。全試行の `agent.sandbox.response_model` が同じ実応答モデルであることを確認し、要求モデルも残す。Chat 応答のモデルは全生成応答で特定・一致できなければ `null` となる。
 
-README 比較表の掲載条件は [AGENTS.md](../AGENTS.md) に従う。全必須ケース（ALG-001・ALG-002・INT-001・FEAT-001）の全試行が採点済みで、再現可能な元記録と全指標が揃い、条件を満たす構成が2つ以上ある場合に限る。クライアント名・版の専用列、実応答モデルを含むモデル構成、実行条件、開始日（UTC）、ケース別・合計の合格数／採点済み試行数、元記録リンクを載せる。未計測・欠損・未完了・事前確認失敗・比較条件不一致の記録は [run-records.md](run-records.md) にのみ保管する。注釈で例外掲載しない。
+README 比較表の掲載条件は [AGENTS.md](../AGENTS.md#benchmark-invariants) に従う。承認済みモデルを8列でまとめ、必須4ケース各3試行の並列段階を各 /12、3段階合計を /36 とする。合格数／予定試行数を表示し、未採点件数は別途注記する。未計測・不足するバッチのセルは `-` とし、外挿しない。クライアント名・版、実応答モデル、UTC開始日、入力・image・資源・隔離・tool権限・採点・予算・cache条件の差と証跡不足を注記する。詳細と各試行のマニフェストSHA-256は [run-records.md](run-records.md) に残す。Dockerfile未同梱やcache未計測だけで行全体を除外しない。
 
-合成イベントとモックのテストは設定・引数・計測変換を検証する。image の実ビルド、認証・ストリーミング・ツール許可の実挙動、実モデル使用量、非公開 bundle での再現と採点は別途検証が必要。[評価契約](protocol.md) の検証と記録が揃うまで比較結果として公表しない。
+合成イベントとモックのテストは設定・引数・計測変換を検証する。image の実ビルド、認証・ストリーミング・ツール許可の実挙動、実モデル使用量、非公開 bundle での再現と採点は別途検証が必要。READMEへの掲載は、これらすべてを再検証した保証ではなく、未確認の範囲は注記する。
 
 Node.jsの取得はLinux amd64 / arm64に対応する。独立ホストでの構築とキャッシュ検証は[ポータブルホスト手順](portable-host.md)を参照。

@@ -109,8 +109,9 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 `run.json` をケース・agent 名・クライアント名と版・実応答モデルで集計し、表にする。実行設定ごとに一意の agent 名を指定する。
 
 - 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
-- キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 比較表への掲載には、全試行の実測値と `agent.sandbox.response_model` の一致を、[AGENTS.md](../AGENTS.md) の他の条件と併せて個別に確認する。
+- キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 主比較表では欠損を `-` とし、`agent.sandbox.response_model` の不一致・未記録や条件差を注記する。[AGENTS.md](../AGENTS.md#benchmark-invariants) の固定分母と平均時間の定義に従う。
 - `infra_error` と未完了（`run.json` がない、壊れている）の run は件数に出すが、採点と中央値には含めない（[protocol.md](protocol.md)）。
+- README 主比較表は合格数／予定試行数（各 /12・合計 /36）と算術平均時間を掲載する編集上の集計であり、このCLIの採点分母・中央値とは区別する。インフラエラーを予定試行数から除かず、未採点件数を注記する。
 - 出力するのは集計値だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。
 
