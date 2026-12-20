@@ -452,3 +452,77 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | ALG-002 | pass | graded | 132/132 | 11/11 | 655.6870711439988 | 11 | 16 | 441761 | 9729 | 392224 | 6788d8bb599434c4cf829d4b5c245e0f5301fc8032e76db05969dbc498c3080b |
 | INT-001 | pass | graded | 39/39 | 16/16 | 598.453512912005 | 13 | 21 | 398935 | 7163 | 357824 | 18ee8e2f00387f3b6b484f928f7ed9d809b71f4cf8fe9380bfc4a2f2bc6a71f1 |
 | FEAT-001 | pass | graded | 172/172 | 18/18 | 825.0656217949872 | 14 | 19 | 948769 | 27617 | 857104 | 6d7ad8b617138145065b903fcbb6bb144d513d736d1a1ff4a170559118014cc0 |
+
+## home-qwen4-20261219
+
+**Qwen4-35B-A3B（RadixArk/Qwen4-35B-A3B-NVFP4）** · 2026-12-19 UTC · OpenCode 2.5.1（隔離 sandbox）。
+
+自宅 DGX Spark 1 台で arm64 イメージを使用。推論は vLLM（最大モデル長 929,792 トークン、MTP3、KV キャッシュ FP8）。要求モデルは全 36 試行で `qwen4`、実応答モデルは採点済み 35 試行で `qwen4`。2 並列の FEAT-001 t2 では実応答モデルを確定できなかった。
+
+各段階は 4 ケース各 3 試行、計 12 試行。候補コンテナの上限は 4 CPU・8 GiB。試行あたりの予算は壁時計 3,600 秒、出力 128,000 トークン、モデルが発行するツール呼び出し 200 回、上流リクエスト 200 回。採点の上限は 1,800 秒。ケースごとのイメージ ID と入力のハッシュは 3 段階で一致した。
+
+3 段階は 2026-12-19T19:08:49Z（2026-12-20 04:08:49 JST）に終了。全 36 試行の内訳は合格 34、採点不合格 1、未採点 1。`—`は採点結果または指標の記録がないことを示す。キャッシュ読取トークンは全試行で未計測。OpenCode 用 Dockerfile の実行時の保存版を元マニフェストから特定できないため、実行記録アーカイブへの掲載にとどめる。
+
+| Case | Candidate image ID | Egress image ID | Grading image ID |
+| --- | --- | --- | --- |
+| ALG-001 | `sha256:16cde5a17ecb29240ee1cbaf131d402ccdac72382bf1e87171d1b0ce2b26f293` | `sha256:23afc8b57b4a0f1780eecc8b3200fc75ac768e6fb338cfc6ff916a450358dc4a` | `sha256:23afc8b57b4a0f1780eecc8b3200fc75ac768e6fb338cfc6ff916a450358dc4a` |
+| ALG-002 | `sha256:105d6c7c967e91cca82cc47d0b88d6e6ba87017c6e095ff77427c15be2c489b0` | `sha256:b4f02df3ee9f4ef4db81bd3fe5b5a1d62ba992862c7abe0e2f7a6f15130dab57` | `sha256:b4f02df3ee9f4ef4db81bd3fe5b5a1d62ba992862c7abe0e2f7a6f15130dab57` |
+| INT-001 | `sha256:9cf49dc774c8fb976f32a984a70e746fc8e7d7d60639c585d1f7168bd1471c34` | `sha256:40b5ce5b6b61cefdbd562c13e9a1a0c45d1d97d40d9b8720b6731fab53c5af76` | `sha256:40b5ce5b6b61cefdbd562c13e9a1a0c45d1d97d40d9b8720b6731fab53c5af76` |
+| FEAT-001 | `sha256:b5cc82aced37029d79f5c7d011484412d9e1ef8a74f37bf3774fbac323d649c1` | `sha256:1f6d7ae95db27913c3dbe867baf8119f193815dc19efe5ee1db284dde54ad4d5` | `sha256:1f6d7ae95db27913c3dbe867baf8119f193815dc19efe5ee1db284dde54ad4d5` |
+
+### 自宅 1 台・1 並列
+
+12 試行、採点済み 12 件、合格 12 件。2026-12-19T11:53:54Z 開始、2026-12-19T15:24:22Z 終了、経過 12,628 秒。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 41/41 | 8/8 | 429.67160652700113 | 30 | 33 | 589389 | 16958 | — | 5beb0b21e33c4341b1d69bbf06bd1e9ad448cbbeb91b1bcb44e54d9bd6fad3dd |
+| ALG-001 | t2 | pass | graded | 41/41 | 8/8 | 725.6361208840099 | 52 | 58 | 1301011 | 30037 | — | 3101aeb02fa934119aedc21d9ae7778019cd0714b615e157f0ee3c36df825227 |
+| ALG-001 | t3 | pass | graded | 43/43 | 8/8 | 959.4674152419902 | 52 | 57 | 1800709 | 40018 | — | 4ee320bc22c30d961a9cb8e14951c6ecbc50d3c09f3e42a71f863d14c9a496b7 |
+| ALG-002 | t1 | pass | graded | 131/131 | 11/11 | 527.9352514320053 | 21 | 24 | 1080579 | 19276 | — | 42c31badc14e908b19ae7b644bca60c84e6272285855840dbed9c6e906fa49d8 |
+| ALG-002 | t2 | pass | graded | 134/134 | 11/11 | 1462.9244193110062 | 53 | 61 | 4996332 | 64920 | — | 8387c8f8718d742bdfd2681764b0a83dd40c0d892fe7c524b2df59395ac51469 |
+| ALG-002 | t3 | pass | graded | 133/133 | 11/11 | 1286.3617881560058 | 42 | 51 | 3341862 | 54971 | — | 37ecb01f3e402259665e42bb304cf879ecf0681368bbaee8cb51a0e2886a844f |
+| INT-001 | t1 | pass | graded | 39/39 | 16/16 | 584.9534139130119 | 40 | 44 | 1303488 | 21030 | — | 6e5e84a5a778115ad2f0f61e1ad6df81ac32540e4fa153f09e522ed463543fd1 |
+| INT-001 | t2 | pass | graded | 40/40 | 16/16 | 1886.2687275089993 | 80 | 98 | 6856647 | 82706 | — | af6bb0544837a0d2414b9620a4ef6d43c4eb57f15aad5c1eefc19d1d213c2db1 |
+| INT-001 | t3 | pass | graded | 40/40 | 16/16 | 1486.10547901901 | 62 | 81 | 4405423 | 60925 | — | f87ec74ea1d9f175b2712b7aeeb4535303c5dde53b83d981e965b5f64892be5d |
+| FEAT-001 | t1 | pass | graded | 157/157 | 18/18 | 1350.34182921701 | 44 | 57 | 4998348 | 59480 | — | 364d179430f0a0f3c05e83355c17fd7ccad6435e5fd0696786843dad615f3e0c |
+| FEAT-001 | t2 | pass | graded | 139/139 | 18/18 | 1106.3858753690001 | 34 | 41 | 2833830 | 54921 | — | 8a0123d000250d02f414aa462d08706866606a04fbbc583d201040165b0b7f7b |
+| FEAT-001 | t3 | pass | graded | 139/139 | 18/18 | 821.4142215860047 | 24 | 37 | 1803175 | 35012 | — | b81f3608ea733c2c824fe2eef4085b7ce70323f62898a7ff6792360fbed09bda |
+
+### 自宅 1 台・2 並列
+
+12 試行、採点済み 11 件、合格 11 件。2026-12-19T15:24:22Z 開始、2026-12-19T17:35:44Z 終了、経過 7,882 秒。FEAT-001 t2 は使用量を確定できず `infra_error`（`budget_metrics_missing`）で終了した。[採点規約](protocol.md#scoring--failure-and-recovery)に従い、全試行の件数に含め、採点済み件数からは除く。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 41/41 | 8/8 | 1037.351128219001 | 46 | 51 | 2019172 | 37888 | — | 7325e699c17d2fa911128483324bce258d54facf79b3324eed0ac69d9b7d937a |
+| ALG-001 | t2 | pass | graded | 43/43 | 8/8 | 1091.4893487010122 | 42 | 48 | 1630534 | 42138 | — | c7099627c8246aa4b4e25a8440ff001a61f9481926cec0db02af0f544df0a695 |
+| ALG-001 | t3 | pass | graded | 42/42 | 8/8 | 969.7864886280004 | 51 | 54 | 1827320 | 39389 | — | f96ffc754f4f0a4171faece80bf715d949effd0ee557a72194cfaa5cfe6cc71a |
+| ALG-002 | t1 | pass | graded | 132/132 | 11/11 | 1596.3215071390005 | 42 | 52 | 4039083 | 55487 | — | 084b815603fd50d979bcb94ea064e299ef99835cb2cfc9c9412b9eba2fb397e5 |
+| ALG-002 | t2 | pass | graded | 134/134 | 11/11 | 1114.0416499120038 | 31 | 41 | 2722209 | 36701 | — | 8e86b0e39a28fce337e9610b1e2ab5a2d12763b6b561daa2b3bd07679d4217cb |
+| ALG-002 | t3 | pass | graded | 132/132 | 11/11 | 1128.0328692780022 | 41 | 52 | 3359479 | 41690 | — | 2d956e6888c07d42b354ed23ec9453243351c82d8a840b77eeb9209cc277abe6 |
+| INT-001 | t1 | pass | graded | 41/41 | 16/16 | 1472.4823123480019 | 55 | 73 | 3356130 | 50463 | — | 7b1150567582b226e5d9c4660300ca61b6704f74f219fa1a7d76703c4c97d57e |
+| INT-001 | t2 | pass | graded | 39/39 | 16/16 | 714.756257237008 | 47 | 56 | 1760136 | 22040 | — | 50850bf6e31022727c54f51319ec4ac9887d7f81191f848eca35259d0a846919 |
+| INT-001 | t3 | pass | graded | 39/39 | 16/16 | 2782.3413053179975 | 91 | 101 | 7122105 | 98758 | — | 5d69746f26764da3b49309e75941e33d91255a68aadf3232fd1ed5e9cea8ed56 |
+| FEAT-001 | t1 | pass | graded | 154/154 | 18/18 | 976.3823971039965 | 33 | 44 | 1878863 | 33353 | — | 6b2cc11fe9678724ca8bb0cfa51e0a3eca2f61706bfdb3eddf667bf686b8285c |
+| FEAT-001 | t2 | infra_error | budget_metrics_missing | — | — | 764.3237004899856 | 26 | — | — | — | — | ce4d2169c7f8a64069c07d7ab29ba5414086ab69039af9e6303efe2426fa2154 |
+| FEAT-001 | t3 | pass | graded | 160/160 | 18/18 | 1877.8889949260047 | 60 | 64 | 6571409 | 78849 | — | b2865ff049661d5226e09204f0dc03a9d229777f8caea563f6ce341dccab0a60 |
+
+### 自宅 1 台・4 並列
+
+12 試行、採点済み 12 件、合格 11 件。2026-12-19T17:35:44Z 開始、2026-12-19T19:08:49Z 終了、経過 5,585 秒。ALG-001 t2 は `task_fail`。全テストのうち 1 件が不合格で、採点専用テストは 8/8 合格した。
+
+| Case | Trial | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ALG-001 | t1 | pass | graded | 43/43 | 8/8 | 1341.7688798119925 | 57 | 63 | 2093173 | 41047 | — | 34544b6a0d542a9d2a71c87e90786db3659be5eabc85742d28aaae9c9237d0f6 |
+| ALG-001 | t2 | task_fail | graded | 41/42 | 8/8 | 467.7969896900031 | 20 | 25 | 320044 | 14927 | — | 1eb19cd080010350ad1533b0cc36fb9ddd90f4eabfe174e4dc65f5af47294883 |
+| ALG-001 | t3 | pass | graded | 43/43 | 8/8 | 1066.9755371380015 | 54 | 63 | 2628040 | 47367 | — | 8ea88fe53348eb90f47df4a8200a57c41a131fe8e413cf88a36fa53f3d87a70e |
+| ALG-002 | t1 | pass | graded | 133/133 | 11/11 | 1096.7889847000042 | 32 | 39 | 2382866 | 27746 | — | 105fca12ec53f8602db7226a9d1f44021f23f7cdf54ee5c8373225b75407fdd5 |
+| ALG-002 | t2 | pass | graded | 133/133 | 11/11 | 2938.896055089004 | 60 | 72 | 7144203 | 61743 | — | 2ff84916b70009983c7e1f6f6aa0dc11e04d112fedecd5d928b22e71907467a7 |
+| ALG-002 | t3 | pass | graded | 132/132 | 11/11 | 921.3325899249903 | 27 | 31 | 1795999 | 24234 | — | 914b022f2f178f33dd2146549e3d43eaa69ff7cb92dcf29662b5a90627c4329f |
+| INT-001 | t1 | pass | graded | 39/39 | 16/16 | 1357.7021904819994 | 46 | 60 | 2006988 | 35980 | — | fc1488fc1106a818b592a26bd50c53a08c78b73a65e90abab1fa2610d4035a87 |
+| INT-001 | t2 | pass | graded | 39/39 | 16/16 | 2838.9709958680032 | 60 | 80 | 4295265 | 87086 | — | c711897f501cd2d948db8590335c791d9efd5d9bc1f75e0195bfa08ceade553c |
+| INT-001 | t3 | pass | graded | 40/40 | 16/16 | 1138.6775134119962 | 49 | 59 | 1906449 | 26641 | — | d02ac768b55f6f65237429eb4a1ce56a7a87327d102b2ea570fbc351854178bf |
+| FEAT-001 | t1 | pass | graded | 173/173 | 18/18 | 1740.4279675809958 | 41 | 61 | 4086417 | 53940 | — | 7dcba323b0b8198ccc864005f94221f366b9372779f0ed63915695e33d4735b7 |
+| FEAT-001 | t2 | pass | graded | 149/149 | 18/18 | 2645.5803995909955 | 54 | 69 | 6206348 | 85229 | — | 78ecb89560e4c15b5c125864b47e6acd41a6d664c87d3d2c15de731b0ad8b7e7 |
+| FEAT-001 | t3 | pass | graded | 166/166 | 18/18 | 1701.8718002069945 | 47 | 56 | 4948599 | 51271 | — | 442e1ab7a54824b51ed0704d91775732d867ffc46d17f6799f6338a33cf740e5 |
