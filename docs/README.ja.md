@@ -11,17 +11,17 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 | モデル | ノード | クライアント | 1並列 /12 | 2並列 /12 | 4並列 /12 | 合計 /36 | 平均時間 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [DeepSeek-V4.1-Flash-1214 (EXL3)](run-records.md#office-deepseek-opencode-dec) | Office 2-node Spark | OpenCode 2.5.1 | 12/12 | - | - | - | 465.42 s (n=12) |
-| [DeepSeek-V4-Flash-Vision-Exp](run-records.md#office-vision-opencode-20261220) | Office 2-node Spark | OpenCode 2.5.1 | 11/12 | 12/12 | 12/12 | 35/36 | 976.41 s (n=36) |
-| [DeepSeek-V4.1-Flash-1214 (EXL3 1.55bpw)](run-records.md#home-deepseek-opencode-p1-dec) | Home 1-node Spark | OpenCode 2.5.1 | 12/12 | 12/12 | 12/12 | 36/36 | 799.93 s (n=36) |
-| [Qwen4-35B-A3B](run-records.md#home-qwen4-20261219) | Home 1-node Spark | OpenCode 2.5.1 | 12/12 | 11/12* | 11/12 | 34/36* | 1316.93 s (n=36) |
-| Qwen3.8-Flash-Next (FP4) | Home 1-node Spark | - | - | - | - | - | - |
+| [DeepSeek-V4.1-Flash-1214 (EXL3)](run-records.md#office-deepseek-opencode-dec) | 2-node Spark | OpenCode 2.5.1 | 12/12 | - | - | - | 465.42 s (n=12) |
+| [DeepSeek-V4-Flash-Vision-Exp](run-records.md#office-vision-opencode-20261220) | 2-node Spark | OpenCode 2.5.1 | 11/12 | 12/12 | 12/12 | 35/36 | 976.41 s (n=36) |
+| [DeepSeek-V4.1-Flash-1214 (EXL3 1.55bpw)](run-records.md#home-deepseek-opencode-p1-dec) | 1-node Spark | OpenCode 2.5.1 | 12/12 | 12/12 | 12/12 | 36/36 | 799.93 s (n=36) |
+| [Qwen4-35B-A3B](run-records.md#home-qwen4-20261219) | 1-node Spark | OpenCode 2.5.1 | 12/12 | 11/12* | 11/12 | 34/36* | 1316.93 s (n=36) |
+| Qwen3.8-Flash-Next (FP4) | 1-node Spark | - | - | - | - | - | - |
 | [Claude Sonnet 5.5](run-records.md#sonnet-oct) | Cloud | Claude Code (version -; host) | 12/12 | - | - | - | 161.79 s (n=12) |
 
-- 会社Flashは2026-12-18 UTC開始。並列記録は各4試行のため `/12` 列と `/36` 合計は `-`。平均は逐次12件のみです。
+- 2 台 Flashは2026-12-18 UTC開始。並列記録は各4試行のため `/12` 列と `/36` 合計は `-`。平均は逐次12件のみです。
 - Visionは2026-12-20 UTC開始の `-r2` 36件のみ。初回起動失敗36件は別バッチとして除外。平均は1／2／4並列で673.10／854.17／1401.95秒。要求・実応答モデルは `deepseek-v4-flash-vision-exp`。画像入力専用の評価ではありません。
-- 自宅FlashとQwen4は2026-12-19 UTC開始。*Qwen4は2並列で未採点のインフラエラー1件、4並列で採点不合格1件。採点済みは12／11／12件、計35件ですが、表の分母は12／12／12、計36を維持します。cache読取は未計測。自宅Qwen3.8の現行評価は進行中・未計測で、クライアント版も未記録です。過去記録は代用しません。
-- OpenCode 2.5.1は隔離コンテナ、4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回・上流200 request、採点上限1,800秒。実行時Dockerfileの保存証跡は不完全です。Qwen4はNVFP4・arm64で、会社側とimage IDが異なります。Sonnetは2026年10月のcloudモデル・host上のClaude Codeで、版と保存launcherが未確認。平均は逐次12件のみです。
+- 1 台 FlashとQwen4は2026-12-19 UTC開始。*Qwen4は2並列で未採点のインフラエラー1件、4並列で採点不合格1件。採点済みは12／11／12件、計35件ですが、表の分母は12／12／12、計36を維持します。cache読取は未計測。1 台 Qwen3.8の現行評価は進行中・未計測で、クライアント版も未記録です。過去記録は代用しません。
+- OpenCode 2.5.1は隔離コンテナ、4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回・上流200 request、採点上限1,800秒。実行時Dockerfileの保存証跡は不完全です。Qwen4はNVFP4・arm64で、2 台構成とimage IDが異なります。Sonnetは2026年10月のcloudモデル・host上のClaude Codeで、版と保存launcherが未確認。平均は逐次12件のみです。
 - クライアント・隔離・tool権限・image・cache・実行条件の同等性を全行で確認した順位表ではありません。条件差・欠損を注記して測定済み値を掲載します。詳細なUTC日付・試行別結果・SHA-256はリンク先、[掲載規約](../AGENTS.md#benchmark-invariants)と[英語版の参考表](../README.md#reference-results)も参照してください。
 
 ## ケース

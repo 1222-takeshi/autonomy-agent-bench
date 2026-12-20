@@ -10,6 +10,9 @@
 
 ## Benchmark invariants
 
+- Do not put installation-location labels such as Office / Home (オフィス / 自宅 / 会社) in public benchmark results or READMEs; identify hardware by node count only (e.g. 2-node Spark / 1-node Spark, 2 台 Spark / 1 台 Spark).
+- 公開ベンチマーク結果や README に設置場所のラベルを記載せず、ハードウェアはノード数のみで識別する（例: 2 台 Spark / 1 台 Spark）。
+
 - raw/source/baselineはimmutable。採点・入力の変更はversionを変え、再実行を別記録にする。
 - 候補ケースを上流の実在バグと断定しない。未検証はdraft、source.kind=candidateとする。
 - ready metadataの静的検査と、実コード・参照修正・実通信の検証を区別する。
