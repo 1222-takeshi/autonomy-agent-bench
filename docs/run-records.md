@@ -334,11 +334,11 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ## office-deepseek-opencode-dec
 
-**DeepSeek-V4.1-Flash-1214（会社 DGX Spark 2 台、serving stack v1.4.5）** · 2026-12-18 · OpenCode 2.5.1（隔離 sandbox）。
+**DeepSeek-V4.1-Flash-1214（DGX Spark 2 台、serving stack v1.4.5）** · 2026-12-18 · OpenCode 2.5.1（隔離 sandbox）。
 
 逐次実行、4 ケース各 3 試行（計 12 試行）。クライアントは OpenCode 2.5.1（隔離 sandbox）。要求モデルと全試行の実応答モデルは `DeepSeek-V4.1-Flash-1214`。agent コンテナの上限は 4 CPU・8 GiB。予算は壁時計 3,600 秒、出力 128,000 トークン、ツール呼び出し 200 回（計数単位: model-emitted call）、上流リクエスト 200 回。採点の上限は 1,800 秒。全 12 試行が採点に合格した。最初の試行の開始から最後の試行の終了までは 5,597 秒。
 
-この構成は [自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と、記録されたクライアント版、実応答モデル、ケースごとの候補・egress・採点イメージ ID、bundle・採点テスト・プロンプトのハッシュ、保存された launcher・adapter・egress のハッシュ、資源上限、予算、試行数が一致する。ただし保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。
+この構成は [1 台の逐次実行](#home-deepseek-opencode-p1-dec) と、記録されたクライアント版、実応答モデル、ケースごとの候補・egress・採点イメージ ID、bundle・採点テスト・プロンプトのハッシュ、保存された launcher・adapter・egress のハッシュ、資源上限、予算、試行数が一致する。ただし保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -364,11 +364,11 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ## home-deepseek-opencode-p1-dec
 
-**DeepSeek-V4.1-Flash-1214（自宅 DGX Spark 1 台、EXL3 1.55bpw、コンテキスト長 1,048,576、4 スロット）** · 2026-12-19 · OpenCode 2.5.1（隔離 sandbox）。
+**DeepSeek-V4.1-Flash-1214（DGX Spark 1 台、EXL3 1.55bpw、コンテキスト長 1,048,576、4 スロット）** · 2026-12-19 · OpenCode 2.5.1（隔離 sandbox）。
 
 逐次実行、4 ケース各 3 試行（計 12 試行）。クライアントは OpenCode 2.5.1（隔離 sandbox）。要求モデルと全試行の実応答モデルは `DeepSeek-V4.1-Flash-1214`。agent コンテナの上限は 4 CPU・8 GiB。予算は壁時計 3,600 秒、出力 128,000 トークン、ツール呼び出し 200 回（計数単位: model-emitted call）、上流リクエスト 200 回。採点の上限は 1,800 秒。全 12 試行が採点に合格し、違反と予算超過はなかった。段階全体の所要時間は 6,925.85 秒（115.4 分）。
 
-[会社 2 台の逐次実行](#office-deepseek-opencode-dec) と上記の記録項目が一致するが、保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。ケースごとのイメージ ID は会社 2 台の表と同じ。
+[2 台の逐次実行](#office-deepseek-opencode-dec) と上記の記録項目が一致するが、保存コピーには OpenCode 用 agent Dockerfile（Claude Code 用と Codex 用のみ保存）が含まれず、別に保管したビルド時の保存版を元マニフェストから特定できないため、[OpenCode の比較手順](opencode.md#比較手順と検証範囲)に従い README 比較表には証跡の欠損を注記して掲載する。ケースごとのイメージ ID は2 台の表と同じ。
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -387,11 +387,11 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ## home-deepseek-opencode-parallel-dec
 
-**DeepSeek-V4.1-Flash-1214（自宅 DGX Spark 1 台、EXL3 1.55bpw）の並列実行** · 2026-12-19 · OpenCode 2.5.1（隔離 sandbox）。
+**DeepSeek-V4.1-Flash-1214（DGX Spark 1 台、EXL3 1.55bpw）の並列実行** · 2026-12-19 · OpenCode 2.5.1（隔離 sandbox）。
 
-[自宅 1 台の逐次実行](#home-deepseek-opencode-p1-dec) と同じクライアント、モデル、イメージ、入力、資源上限、予算で、同時に実行する試行数だけを変えた。各段階は 4 ケース各 3 試行（計 12 試行）で、2 並列と 4 並列では長いケースから順に投入した。逐次実行を含む 3 段階の計 36 試行がすべて採点に合格し、違反と予算超過はなかった。同時実行数が異なるため、各段階を別の節に分けて記録する。所要時間は段階の開始から終了までの経過時間。
+[1 台の逐次実行](#home-deepseek-opencode-p1-dec) と同じクライアント、モデル、イメージ、入力、資源上限、予算で、同時に実行する試行数だけを変えた。各段階は 4 ケース各 3 試行（計 12 試行）で、2 並列と 4 並列では長いケースから順に投入した。逐次実行を含む 3 段階の計 36 試行がすべて採点に合格し、違反と予算超過はなかった。同時実行数が異なるため、各段階を別の節に分けて記録する。所要時間は段階の開始から終了までの経過時間。
 
-### 自宅 1 台・2 並列
+### 1 台・2 並列
 
 12/12 合格、段階の所要時間は 3,967.5 秒。段階の開始は 2026-12-19T02:09:55Z、終了は 2026-12-19T03:16:03Z。
 
@@ -410,7 +410,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | pass | graded | 142/142 | 18/18 | 1193.014530352999 | 18 | 33 | 1166156 | 35955 | 1072016 | 7ba08f1d686aed25b61e67fb2efbfa35b5a42d980a809d5bb9ea66f14404c901 |
 | FEAT-001 | pass | graded | 152/152 | 18/18 | 1032.4428818649994 | 25 | 29 | 1403316 | 29899 | 1324752 | 621d66a8d872eb5969ee44b35fa1e898fe58b18b75d1b513346b54be32f2ad21 |
 
-### 自宅 1 台・4 並列
+### 1 台・4 並列
 
 12/12 合格、段階の所要時間は 3,749.19 秒。段階の開始は 2026-12-19T03:16:03Z、終了は 2026-12-19T04:18:32Z。
 
@@ -431,11 +431,11 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ## office-deepseek-opencode-parallel-dec
 
-**DeepSeek-V4.1-Flash-1214（会社 DGX Spark 2 台、serving stack v1.4.5）の並列実行** · 2026-12-18 · OpenCode 2.5.1（隔離 sandbox）。
+**DeepSeek-V4.1-Flash-1214（DGX Spark 2 台、serving stack v1.4.5）の並列実行** · 2026-12-18 · OpenCode 2.5.1（隔離 sandbox）。
 
-各段階は 4 ケース各 1 試行（計 4 試行）で、自宅 1 台の並列実行（各 12 試行）とは分母が異なるため、同じ表に並べない。2 並列は 4/4 合格、段階の経過時間は 1,347.6 秒。4 並列は起動を 20 秒ずつずらした再実行で 4/4 合格、段階の経過時間は 885.5 秒。この 4 並列の再実行では、逐次実行や 2 並列とは異なる保存版の launcher が使われており、egress の準備待ちの確認回数（15 回から 180 回）と CLI 版確認の timeout（30 秒から 180 秒）が延び、起動時の例外を診断用ファイルへ記録する処理が加わっている。最初の 2 並列は 4 試行中 1 試行が合格し、3 試行は agent の起動失敗（`agent_start_failed`）だった。最初の 4 並列は 4 試行とも `agent_start_failed` で、その後の 4 並列の再試行は 1 試行が合格し、3 試行は sandbox の撤去確認失敗（`sandbox_cleanup_failed`）だった。8 並列（4 ケース各 2 試行）は 8 試行中 3 試行が合格し、4 試行は使用量を確定できず（`budget_metrics_missing`）、1 試行は `sandbox_cleanup_failed` だった。これらはいずれも採点済み試行が揃わないため、ここには個別の表を置かない。
+各段階は 4 ケース各 1 試行（計 4 試行）で、1 台の並列実行（各 12 試行）とは分母が異なるため、同じ表に並べない。2 並列は 4/4 合格、段階の経過時間は 1,347.6 秒。4 並列は起動を 20 秒ずつずらした再実行で 4/4 合格、段階の経過時間は 885.5 秒。この 4 並列の再実行では、逐次実行や 2 並列とは異なる保存版の launcher が使われており、egress の準備待ちの確認回数（15 回から 180 回）と CLI 版確認の timeout（30 秒から 180 秒）が延び、起動時の例外を診断用ファイルへ記録する処理が加わっている。最初の 2 並列は 4 試行中 1 試行が合格し、3 試行は agent の起動失敗（`agent_start_failed`）だった。最初の 4 並列は 4 試行とも `agent_start_failed` で、その後の 4 並列の再試行は 1 試行が合格し、3 試行は sandbox の撤去確認失敗（`sandbox_cleanup_failed`）だった。8 並列（4 ケース各 2 試行）は 8 試行中 3 試行が合格し、4 試行は使用量を確定できず（`budget_metrics_missing`）、1 試行は `sandbox_cleanup_failed` だった。これらはいずれも採点済み試行が揃わないため、ここには個別の表を置かない。
 
-### 会社 2 台・2 並列
+### 2 台・2 並列
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -444,7 +444,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | INT-001 | pass | graded | 39/39 | 16/16 | 907.2713892450265 | 38 | 51 | 2027150 | 24399 | 1944688 | 4c48f0ea59f35df5aa9fe427da1ad75ee4ab3d2fe18bf6c9ae973a64fc014841 |
 | FEAT-001 | pass | graded | 172/172 | 18/18 | 869.137560328003 | 21 | 38 | 1878609 | 36323 | 1767408 | 4878bc6d55e3984ddc6ebe97ded82f528d50597f198ba4428c42192833bc89c4 |
 
-### 会社 2 台・4 並列（起動をずらした再実行）
+### 2 台・4 並列（起動をずらした再実行）
 
 | Case | Status | Reason | Tests passed / total | Grader-only passed / total | Seconds | Turns | Tools | Input tokens | Output tokens | Cache-read tokens | Run manifest SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -457,7 +457,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 **Qwen4-35B-A3B（RadixArk/Qwen4-35B-A3B-NVFP4）** · 2026-12-19 UTC · OpenCode 2.5.1（隔離 sandbox）。
 
-自宅 DGX Spark 1 台で arm64 イメージを使用。推論は vLLM（最大モデル長 929,792 トークン、MTP3、KV キャッシュ FP8）。要求モデルは全 36 試行で `qwen4`、実応答モデルは採点済み 35 試行で `qwen4`。2 並列の FEAT-001 t2 では実応答モデルを確定できなかった。
+DGX Spark 1 台で arm64 イメージを使用。推論は vLLM（最大モデル長 929,792 トークン、MTP3、KV キャッシュ FP8）。要求モデルは全 36 試行で `qwen4`、実応答モデルは採点済み 35 試行で `qwen4`。2 並列の FEAT-001 t2 では実応答モデルを確定できなかった。
 
 各段階は 4 ケース各 3 試行、計 12 試行。候補コンテナの上限は 4 CPU・8 GiB。試行あたりの予算は壁時計 3,600 秒、出力 128,000 トークン、モデルが発行するツール呼び出し 200 回、上流リクエスト 200 回。採点の上限は 1,800 秒。ケースごとのイメージ ID と入力のハッシュは 3 段階で一致した。
 
@@ -470,7 +470,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | INT-001 | `sha256:9cf49dc774c8fb976f32a984a70e746fc8e7d7d60639c585d1f7168bd1471c34` | `sha256:40b5ce5b6b61cefdbd562c13e9a1a0c45d1d97d40d9b8720b6731fab53c5af76` | `sha256:40b5ce5b6b61cefdbd562c13e9a1a0c45d1d97d40d9b8720b6731fab53c5af76` |
 | FEAT-001 | `sha256:b5cc82aced37029d79f5c7d011484412d9e1ef8a74f37bf3774fbac323d649c1` | `sha256:1f6d7ae95db27913c3dbe867baf8119f193815dc19efe5ee1db284dde54ad4d5` | `sha256:1f6d7ae95db27913c3dbe867baf8119f193815dc19efe5ee1db284dde54ad4d5` |
 
-### 自宅 1 台・1 並列
+### 1 台・1 並列
 
 12 試行、採点済み 12 件、合格 12 件。2026-12-19T11:53:54Z 開始、2026-12-19T15:24:22Z 終了、経過 12,628 秒。
 
@@ -489,7 +489,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | t2 | pass | graded | 139/139 | 18/18 | 1106.3858753690001 | 34 | 41 | 2833830 | 54921 | — | 8a0123d000250d02f414aa462d08706866606a04fbbc583d201040165b0b7f7b |
 | FEAT-001 | t3 | pass | graded | 139/139 | 18/18 | 821.4142215860047 | 24 | 37 | 1803175 | 35012 | — | b81f3608ea733c2c824fe2eef4085b7ce70323f62898a7ff6792360fbed09bda |
 
-### 自宅 1 台・2 並列
+### 1 台・2 並列
 
 12 試行、採点済み 11 件、合格 11 件。2026-12-19T15:24:22Z 開始、2026-12-19T17:35:44Z 終了、経過 7,882 秒。FEAT-001 t2 は使用量を確定できず `infra_error`（`budget_metrics_missing`）で終了した。[採点規約](protocol.md#scoring--failure-and-recovery)に従い、全試行の件数に含め、採点済み件数からは除く。
 
@@ -508,7 +508,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | t2 | infra_error | budget_metrics_missing | — | — | 764.3237004899856 | 26 | — | — | — | — | ce4d2169c7f8a64069c07d7ab29ba5414086ab69039af9e6303efe2426fa2154 |
 | FEAT-001 | t3 | pass | graded | 160/160 | 18/18 | 1877.8889949260047 | 60 | 64 | 6571409 | 78849 | — | b2865ff049661d5226e09204f0dc03a9d229777f8caea563f6ce341dccab0a60 |
 
-### 自宅 1 台・4 並列
+### 1 台・4 並列
 
 12 試行、採点済み 12 件、合格 11 件。2026-12-19T17:35:44Z 開始、2026-12-19T19:08:49Z 終了、経過 5,585 秒。ALG-001 t2 は `task_fail`。全テストのうち 1 件が不合格で、採点専用テストは 8/8 合格した。
 
@@ -529,15 +529,15 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 
 ## office-vision-opencode-20261220
 
-**DeepSeek-V4-Flash-Vision-Exp（会社 DGX Spark 2 台）** · 2026-12-20 UTC · OpenCode 2.5.1（隔離 sandbox）。
+**DeepSeek-V4-Flash-Vision-Exp（DGX Spark 2 台）** · 2026-12-20 UTC · OpenCode 2.5.1（隔離 sandbox）。
 
 元記録の論理保存先は `opencode-office-vision-20261220/p{1,2,4}/<case>/<run-id>/`。各段階で run ID が `-r2` で終わるものだけを選び、必須4ケース各3試行、計12件ずつであることを確認した。15:39 JST の初回バッチ36件はすべて `agent_start_failed` で、今回の再実行集計には含めない。rawは変更せず非公開に保管する。
 
-要求モデルと全36試行の実応答モデルは `deepseek-v4-flash-vision-exp`。候補は4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回、上流request 200回、採点上限1,800秒。候補・egress・採点のimage IDは[会社Flashの記録](#office-deepseek-opencode-dec)とケースごとに一致する。OpenCode Dockerfileの保存証跡は不完全で、クライアント・コンテナ・cache等の条件差はREADMEに注記する。
+要求モデルと全36試行の実応答モデルは `deepseek-v4-flash-vision-exp`。候補は4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回、上流request 200回、採点上限1,800秒。候補・egress・採点のimage IDは[2 台 Flashの記録](#office-deepseek-opencode-dec)とケースごとに一致する。OpenCode Dockerfileの保存証跡は不完全で、クライアント・コンテナ・cache等の条件差はREADMEに注記する。
 
 1／2／4並列は11/12、12/12、12/12、計35/36合格。全36件が採点済み。1並列 ALG-001 t2 は `task_fail`（全テスト36/40）。平均時間は各試行の `duration_seconds` の算術平均で、段階の経過時間ではない。失敗も含む36件平均は 976.4072071770833 秒（READMEは小数第2位に丸める）。全36件のverify.jsonは元マニフェストのSHA-256と照合済み。採点専用テストは `_grader` スイートを集計し、事前定義件数8／11／16／18との一致を確認した。以下のSHA-256は各run.jsonそのもののhash。
 
-### 会社 2 台・1 並列
+### 2 台・1 並列
 
 12 試行、採点済み 12 件、合格 11 件。2026-12-20T06:40:26Z 開始、2026-12-20T08:55:08Z 終了。平均時間は 673.099592055 秒。
 
@@ -556,7 +556,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | t2 | pass | graded | 158/158 | 18/18 | 924.152711970004 | 35 | 38 | 2476811 | 33624 | 2381056 | ae0050b8db99b50e6e701ed3475a0fc29069150bb07f16d74b0dbe087b48f377 |
 | FEAT-001 | t3 | pass | graded | 156/156 | 18/18 | 865.2976658039988 | 37 | 44 | 1489257 | 32797 | 1423104 | 0eaaaa602e6f329344a08cc191d270757b36bca9d5622f1cdd200564e247a71e |
 
-### 会社 2 台・2 並列
+### 2 台・2 並列
 
 12 試行、採点済み 12 件、合格 12 件。2026-12-20T08:55:08Z 開始、2026-12-20T10:23:27Z 終了。平均時間は 854.1737830220845 秒。
 
@@ -575,7 +575,7 @@ The earlier submission was invalid. The 41/41 reference grading is recorded sepa
 | FEAT-001 | t2 | pass | graded | 149/149 | 18/18 | 1216.2012631590042 | 37 | 45 | 2564255 | 34174 | 2459136 | d6c1fa4056081e8c939893366f454b41a9200e4b06780936c3cff9af8de43963 |
 | FEAT-001 | t3 | pass | graded | 169/169 | 18/18 | 1294.7416635300033 | 36 | 40 | 3140246 | 40561 | 3025408 | 7c86b88d2d56dceb085f8fc36d97f45740689c528edf206f1980d8777d53d898 |
 
-### 会社 2 台・4 並列
+### 2 台・4 並列
 
 12 試行、採点済み 12 件、合格 12 件。2026-12-20T10:23:28Z 開始、2026-12-20T11:39:05Z 終了。平均時間は 1401.9482464541652 秒。
 
