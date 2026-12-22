@@ -44,9 +44,13 @@ def select_cases(doc, identifiers=None):
 
 def no_links(path):
     path = Path(path).absolute()
-    if any(part.is_symlink() for part in (path, *path.parents)):
-        raise ValueError("symlinked path is forbidden")
-    return path
+    checked = Path(os.sep)  # '//' 始まりも '/' にそろえる
+    for part in path.parts[1:]:
+        # checked に symlink は無いので '..' は字句解決してよい。先にまとめて解決すると link が消える。
+        checked = checked.parent if part == ".." else checked / part
+        if checked.is_symlink():
+            raise ValueError("symlinked path is forbidden")
+    return checked
 
 
 def tree_files(path):
