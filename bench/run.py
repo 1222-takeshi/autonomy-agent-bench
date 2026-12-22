@@ -8,6 +8,7 @@ authenticity of the agent itself; the grader owns that job.
 """
 import argparse
 import json
+import math
 import os
 import platform
 import re
@@ -148,7 +149,12 @@ def budget_exceeded(usage, limits):
         value = usage.get(key)
         if value is None:
             value = usage.get(key + "_observed")
-        if isinstance(value, int) and not isinstance(value, bool) and value > limits.get(key, 0):
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and not (isinstance(value, float) and math.isnan(value))
+            and value > limits.get(key, 0)
+        ):
             exceeded.append(key)
     return exceeded
 
