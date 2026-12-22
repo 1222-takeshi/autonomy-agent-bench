@@ -701,7 +701,9 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                 if proc is not None:
                     # egress を止めてから読み、集計後に別の上流試行が始まるのを防ぐ。
                     name = names_obj["egress"]
-                    if _docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0:
+                    # stop の失敗時は kill の成功で停止を確認する。どちらも失敗なら読まない。
+                    if (_docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0
+                            or _docker(docker, ["docker", "kill", name], 10) == 0):
                         prefix = {"codex": "responses", "opencode": "chat", "claude-code": "messages"}[client]
                         metrics, metrics_complete, observed = _egress_metrics(docker, name, prefix)
             finally:
