@@ -70,6 +70,11 @@ class BudgetExceededFloatUsageTest(unittest.TestCase):
             run.budget_exceeded({"output_tokens": 128000, "tool_calls": 200}, limits),
             [],
         )
+        # float に変換できない巨大な int も、例外にせず超過にする。
+        self.assertEqual(
+            run.budget_exceeded({"output_tokens": 10**400, "tool_calls": 200}, limits),
+            ["output_tokens"],
+        )
 
 
 if __name__ == "__main__":
