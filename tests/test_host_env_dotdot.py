@@ -1,4 +1,5 @@
 """export_cache の出力先に '..' などがあっても、重なりと symlink の拒否が効くことを固定する。"""
+from pathlib import Path
 import tarfile
 import unittest
 
@@ -6,6 +7,7 @@ from bench import host_env as host
 from test_host_env_guards import GuardTestCase
 
 KINDS = ('dest', 'tar')
+BASE = 'ros@sha256:' + 'b' * 64
 
 
 def snapshot(root):
@@ -22,9 +24,11 @@ class ExportPathTests(GuardTestCase):
 
     def assert_rejected(self, message, kind, path):
         with self.subTest(kind=kind, path=str(path)):
+            # 直前に取り直し、他の subTest の失敗を持ち越さない。
+            before = snapshot(self.cache)
             with self.assertRaisesRegex(ValueError, message):
                 self.export(**{kind: path})
-            self.assertEqual(snapshot(self.cache), self.before)
+            self.assertEqual(snapshot(self.cache), before)
 
     def assert_exported(self, kind, path, written):
         self.export(**{kind: path})
@@ -39,8 +43,10 @@ class ExportPathTests(GuardTestCase):
     def test_dotdot_into_cache_is_rejected(self):
         for kind in KINDS:
             for middle in ('other', 'missing'):
-                self.assert_rejected('must not overlap', kind, self.root / middle / '../cache/out')
-        self.assertFalse((self.root / 'missing').exists())
+                if middle == 'missing':
+                    middle = f'missing-{kind}'
+                self.assert_rejected('must not overlap', kind, self.root / middle / f'../cache/out-{kind}-{middle}')
+        self.assertEqual(list(self.root.glob('missing*')), [])
 
     def test_relative_dotdot_into_cache_is_rejected(self):
         self.chdir(self.root / 'other')
@@ -59,12 +65,13 @@ class ExportPathTests(GuardTestCase):
         for kind in KINDS:
             for link in ('into_cache', 'into_elsewhere'):
                 # '..' より前の symlink は、字句的に消してはならない。
-                self.assert_rejected('symlinked path', kind, self.root / link / '../out')
+                name = f'out-{kind}-{link}'
+                self.assert_rejected('symlinked path', kind, self.root / link / '..' / name)
                 # 存在しない要素を挟むと、解決前のパスでは後ろの symlink が見えない。
-                self.assert_rejected('symlinked path', kind, self.root / 'missing' / '..' / link / 'out')
+                self.assert_rejected('symlinked path', kind,
+                                     self.root / f'missing-{kind}-{link}' / '..' / link / name)
         self.assertEqual(list(elsewhere.iterdir()), [])
-        self.assertFalse((self.root / 'missing').exists())
-        self.assertFalse((self.root / 'out').exists())
+        self.assertEqual(list(self.root.glob('missing*')) + list(self.root.glob('out*')), [])
 
     def test_dotdot_outside_cache_is_accepted(self):
         for kind in KINDS:
@@ -100,6 +107,41 @@ class ExportPathTests(GuardTestCase):
                 with self.assertRaisesRegex(ValueError, 'cannot overwrite source catalog'):
                     host.render_catalog(self.catalog, output, ['ALG-001=a'], runner=self.runner)
                 self.assertEqual(self.catalog.read_bytes(), original)
+            with self.subTest(write_catalog=str(output)):
+                with self.assertRaisesRegex(ValueError, 'cannot overwrite source catalog'):
+                    host.build_images(self.catalog, BASE, 'native', ['ALG-001'],
+                                      write_catalog=output, runner=self.runner)
+                self.runner.assert_not_called()
+
+    def make_specs(self):
+        specs = self.root / 'specs'
+        specs.mkdir()
+        (specs / 'package.xml').write_text('fixture')
+        (self.root / 'file').write_text('not a directory')
+        return specs
+
+    def test_build_copies_the_specs_directory_it_checked(self):
+        self.make_specs()
+        for middle in ('other', 'missing', 'file'):
+            with self.subTest(middle=middle):
+                staged = []
+
+                def runner(command, **kwargs):
+                    stage = Path(command[-1]) / 'autoware_component_interface_specs'
+                    staged.append((stage / 'package.xml').read_text())
+
+                host.build_images(self.catalog, BASE, 'native', ['INT-001'],
+                                  autoware_specs_dir=self.root / middle / '../specs', runner=runner)
+                self.assertEqual(staged, ['fixture'])
+
+    def test_build_rejects_symlinked_specs_behind_dotdot_before_building(self):
+        (self.root / 'linked').symlink_to(self.make_specs(), target_is_directory=True)
+        for path in ('linked/../specs', 'missing/../linked'):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, 'symlinked path'):
+                    host.build_images(self.catalog, BASE, 'native', ['ALG-001', 'INT-001'],
+                                      autoware_specs_dir=self.root / path, runner=self.runner)
+                self.runner.assert_not_called()
 
 
 if __name__ == '__main__':

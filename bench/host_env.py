@@ -210,6 +210,7 @@ def build_images(catalog_path, base_image, tag, identifiers=None, agents=None,
     if any(case["id"] == "INT-001" for case in cases):
         if autoware_specs_dir is None:
             raise ValueError("INT-001 requires autoware specs directory")
+        autoware_specs_dir = no_links(autoware_specs_dir)  # 検査とコピーで同じパスを使う
         tree_files(autoware_specs_dir)
 
     def build(context, image, base):
