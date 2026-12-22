@@ -36,6 +36,15 @@ def disabled(suite, name):
     return case(suite, name, 'status="notrun" result="suppressed"')
 
 
+# gtest 1.10 leaves no marker on a test it never started: it reads as completed,
+# and only the start time gives it away (epoch 0, written in local time).
+EPOCH_TIMESTAMPS = ("1970-01-01T00:00:00", "1970-01-01T09:00:00", "1969-12-31T16:00:00")
+
+
+def never_started(suite, name, timestamp=EPOCH_TIMESTAMPS[0]):
+    return case(suite, name, f'{RAN} time="0" timestamp="{timestamp}"')
+
+
 def failed(suite, name):
     return case(suite, name, children='<failure message="synthetic"/>')
 
@@ -61,6 +70,15 @@ class NotRunClassificationTests(unittest.TestCase):
 
     def test_completed_testcase_is_pass(self):
         self.assertEqual(self.collect(case("S", "t"))[0]["status"], "pass")
+
+    def test_completed_testcase_that_never_started_is_skip(self):
+        for timestamp in EPOCH_TIMESTAMPS:
+            with self.subTest(timestamp):
+                self.assertEqual(self.collect(never_started("S", "t", timestamp))[0]["status"], "skip")
+
+    def test_completed_testcase_with_a_real_start_time_is_pass(self):
+        real = case("S", "t", RAN + ' time="0" timestamp="2026-12-22T20:40:56.000"')
+        self.assertEqual(self.collect(real)[0]["status"], "pass")
 
     def test_skip_text_outside_the_markers_is_pass(self):
         noise = '<system-out>skipped</system-out><properties><property name="result" value="skipped"/></properties>'
@@ -112,6 +130,10 @@ class GraderSkipDecisionTests(unittest.TestCase):
         self.assert_decision(result, "invalid_submission", "grader tests were skipped: pkg.G.hidden")
         self.assertEqual(result[1]["phase"], "test")
         self.assertEqual(result[1]["counts"], {"total": 2, "pass": 1, "fail": 0, "skip": 1})
+
+    def test_grader_test_that_never_started_is_invalid(self):
+        result = self.run_main([never_started("pkg.G", "hidden")], grader=[("G", "hidden")])
+        self.assert_decision(result, "invalid_submission", "grader tests were skipped: pkg.G.hidden")
 
     def test_skipped_grader_test_wins_over_another_failure(self):
         result = self.run_main([failed("pkg.G", "ran"), skipped("pkg.G", "hidden")],
