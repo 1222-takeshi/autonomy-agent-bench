@@ -58,7 +58,9 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
   版 2 の結果と混ぜて比較せず、書き換えもしない。
 - `tests`: 各テストの suite/name/status。`skip` は次のいずれか: `<skip>` / `<skipped>` 子要素、
   `result="skipped"`（gtest 1.10 の `GTEST_SKIP()`）、`result="suppressed"` / `status="notrun"`
-  （`DISABLED_`）。`failure` / `error` があれば `fail` を優先する。
+  （`DISABLED_`）、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年。gtest が一度も
+  開始しなかったテストは印が無いまま `completed` と出力される）。`failure` / `error` があれば
+  `fail` を優先する。
 - `counts`: `total` / `pass` / `fail` / `skip`
 - `image`, `package`
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）

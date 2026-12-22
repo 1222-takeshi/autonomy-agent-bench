@@ -296,15 +296,18 @@ def run_in_docker(argv, timeout):
 def _classify_testcase(suite, name, testcase):
     """failure/error beat skip regardless of child order; skip applies only if nothing failed.
 
-    Not-run forms: a ``<skip>``/``<skipped>`` child (gtest 1.11+, pytest), or only
-    attributes (gtest 1.10 ``result="skipped"``; DISABLED_ tests ``notrun``).
+    Not-run forms: a ``<skip>``/``<skipped>`` child (gtest 1.11+, pytest), only
+    attributes (gtest 1.10 ``result="skipped"``; DISABLED_ tests ``notrun``), or
+    no marker at all but a start time of epoch 0 (the test was never started).
     """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
         status = "fail"
     elif (tags & {"skip", "skipped"}
           or testcase.get("result") in ("skipped", "suppressed")
-          or testcase.get("status") == "notrun"):
+          or testcase.get("status") == "notrun"
+          # local time of epoch 0 is in 1969 west of UTC, in 1970 elsewhere
+          or testcase.get("timestamp", "").startswith(("1969-", "1970-"))):
         status = "skip"
     else:
         status = "pass"
