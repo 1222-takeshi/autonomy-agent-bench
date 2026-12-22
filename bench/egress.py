@@ -124,24 +124,28 @@ def read_key(path, *, private=False):
     """Return the stripped key text read from ``path``.
 
     Raises ``UsageError("key file missing or empty")`` on any read failure or
-    content that is empty after stripping; the key text never appears in a
-    message. With private=True, validate the opened file before reading it.
+    content that is empty after stripping, or ``UsageError`` if the stripped
+    key contains a line break or NUL; the key text never appears in a message.
+    With private=True, validate the opened file before reading it.
     """
     try:
+        # どちらの経路も改行を変換せず、raw の内容をそのまま検査する。
         if private:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, encoding="latin-1") as handle:
+            with os.fdopen(fd, encoding="latin-1", newline="") as handle:
                 mode = os.fstat(handle.fileno()).st_mode
                 if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
                     raise UsageError("key file must be a regular file with mode 600")
                 text = handle.read()
         else:
-            text = Path(path).read_text(encoding="latin-1")
+            text = Path(path).read_bytes().decode("latin-1")
     except (OSError, ValueError):
         raise UsageError("key file missing or empty")
     stripped = text.strip()
     if not stripped:
         raise UsageError("key file missing or empty")
+    if LINE_CTL_RE.search(stripped):
+        raise UsageError("key file contains line break or NUL")
     return stripped
 
 
