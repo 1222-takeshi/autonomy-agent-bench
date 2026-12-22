@@ -66,6 +66,11 @@ class SeparatorStaysInLineTests(PatchCase):
     def test_lone_cr_is_part_of_the_line_as_in_diff1(self):
         self.assert_in_line("\r")
 
+    def test_lone_cr_stays_in_the_line_of_added_and_deleted_files(self):
+        # assert_in_line puts an LF right after ``sep``, which makes a CR a CRLF.
+        self.assertEqual(self.patch(None, "a\rb\n"), ADDED + "@@ -0,0 +1 @@\n+a\rb\n")
+        self.assertEqual(self.patch("a\rb\n", None), DELETED + "@@ -1 +0,0 @@\n-a\rb\n")
+
     def test_separator_at_end_of_file_without_lf_is_marked_once(self):
         for sep in (FORM_FEED, "\r") + OTHER_SEPARATORS:
             with self.subTest(sep=repr(sep)):
