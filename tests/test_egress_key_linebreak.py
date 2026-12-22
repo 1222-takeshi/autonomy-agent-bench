@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bench.egress as egress
 
@@ -41,8 +42,10 @@ class ReadKeyLineBreakTests(unittest.TestCase):
             for private in (False, True):
                 with self.subTest(case=label, private=private):
                     path = self._write_key(f"{label}_{private}", content, private=private)
-                    with self.assertRaises(egress.UsageError):
+                    with self.assertRaises(egress.UsageError) as caught:
                         egress.read_key(path, private=private)
+                    self.assertEqual(
+                        str(caught.exception), "key file contains line break or NUL")
 
     def test_ac02_error_message_and_stderr_do_not_leak_key_content(self):
         cases = [
@@ -63,12 +66,16 @@ class ReadKeyLineBreakTests(unittest.TestCase):
                 self.assertNotIn("k1", stderr_buf.getvalue())
                 self.assertNotIn("X-Injected", stderr_buf.getvalue())
 
+                # ルートは有効にして鍵の読み込みまで到達させる。start は、検査が
+                # 抜けたときにサーバが起動してテストが止まらないよう差し替える。
                 main_stderr = io.StringIO()
-                with contextlib.redirect_stderr(main_stderr):
-                    rc = egress.main(["--http", "0=up.example:8080", "--key-file", str(path)])
+                with contextlib.redirect_stderr(main_stderr), mock.patch.object(
+                        egress, "start", side_effect=AssertionError("server started")):
+                    rc = egress.main(
+                        ["--http", "39199=up.example:8080", "--key-file", str(path)])
                 self.assertEqual(rc, 2)
-                self.assertNotIn("k1", main_stderr.getvalue())
-                self.assertNotIn("X-Injected", main_stderr.getvalue())
+                self.assertEqual(
+                    main_stderr.getvalue(), "key file contains line break or NUL\n")
 
     def test_ac03_strips_surrounding_whitespace_and_trailing_newline(self):
         cases = [

@@ -129,6 +129,7 @@ def read_key(path, *, private=False):
     With private=True, validate the opened file before reading it.
     """
     try:
+        # どちらの経路も改行を変換せず、raw の内容をそのまま検査する。
         if private:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, encoding="latin-1", newline="") as handle:
