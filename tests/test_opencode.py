@@ -366,7 +366,7 @@ class LauncherTests(unittest.TestCase):
 
         self.usage.unlink()
         self.popen.side_effect = OSError("synthetic launch failure")
-        self.assertEqual(self.launch(self.argv), 3)
+        self.assertEqual(self.launch(self.argv), sandbox.SETUP_FAILED_EXIT)
         usage, note = run.read_usage(self.usage)
         self.assertIsNone(note)
         self.assertIsNone(usage["output_tokens"])

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import bench.run as run
 import bench.sandbox as sandbox
 
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
@@ -486,7 +487,7 @@ class RunSandboxTests(RunSandboxCase):
 
     def test_gateway_address_aborts_before_starting_containers(self):
         self.network_inspect = '[{"Internal": true, "Driver": "bridge", "IPAM": {"Config": [{"Gateway": "192.0.2.1"}]}}]'
-        self.assertEqual(self.run_it([result()]), 3)
+        self.assertEqual(self.run_it([result()]), sandbox.SETUP_FAILED_EXIT)
         self.assertEqual([argv[:3] for argv in self.docker_calls()[:-3]],
                          [["docker", "network", "create"], ["docker", "network", "inspect"]])
         self.assertNotIn("popen", [kind for kind, _ in self.seq()])
@@ -630,7 +631,12 @@ class RunSandboxTests(RunSandboxCase):
                 self.docker_failures = fail
                 if label == "never ready":
                     self.logs = ["starting\n"]
-                self.assertEqual(self.run_it([result()]), 3)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(self.run_it([result()]), sandbox.SETUP_FAILED_EXIT)
+                step = {"create": "network create", "egress": "egress start",
+                        "connect": "network connect", "never ready": "egress ready"}[label]
+                self.assertEqual(err.getvalue(), "sandbox setup failed: " + step + "\n")
                 self.assertNotIn("popen", [kind for kind, _ in self.seq()])
                 self.assertEqual(len(self.docker_calls()), before_teardown + 3)
                 self.assertEqual(self.docker_calls()[0][:3], ["docker", "network", "create"])
@@ -777,6 +783,40 @@ class EgressStopFailureTests(RunSandboxCase):
         self.assertEqual((usage["tool_calls_observed"], usage["output_tokens_observed"]), (1, 70))
 
 
+class TeardownOrderTests(RunSandboxCase):
+    def test_usage_is_written_before_teardown(self):
+        seen = []
+        original = self.docker
+
+        def docker(argv, **kw):
+            if argv in TEARDOWN:
+                seen.append(self.usage.exists())
+            return original(argv, **kw)
+
+        self.docker = docker
+        self.assertEqual(self.run_it([result()]), 0)
+        self.assertEqual(seen, [True] * len(TEARDOWN))
+
+    def test_a_failed_usage_write_still_tears_down(self):
+        with mock.patch.object(sandbox, "_write_usage", side_effect=OSError("disk full")), \
+                self.assertRaises(OSError):
+            self.run_it([result()])
+        self.assert_torn_down()
+
+
+    def test_worst_case_teardown_after_sigterm_fits_in_the_runner_kill_grace(self):
+        def hook():
+            # egress は stop 失敗から kill へ、撤去は再試行と残存確認まで通す。
+            self.events.clear()
+            self.docker_failures = {("docker", command): 1 for command in ("stop", "rm", "network", "container")}
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+        self.assertEqual(self.run_it([result()], code=137, hook=hook), 3)
+        budget = sum(kw["timeout"] for kind, _, kw in self.events if kind == "docker")
+        self.assertEqual(budget, 110)
+        self.assertLess(budget, run.DEFAULT_KILL_GRACE)
+
+
 class SignalTests(RunSandboxCase):
     def test_cleanup_reports_an_egress_that_still_exists(self):
         names = sandbox.names("r1")
@@ -805,7 +845,7 @@ class SignalTests(RunSandboxCase):
             return self.docker(argv, **kwargs)
 
         popen = mock.Mock(return_value=FakeProc([result()], 0))
-        self.assertEqual(sandbox.run_sandbox(self.args, self.env, docker=docker, popen=popen), 3)
+        self.assertEqual(sandbox.run_sandbox(self.args, self.env, docker=docker, popen=popen), sandbox.SETUP_FAILED_EXIT)
         popen.assert_not_called()
         self.assert_torn_down()
 
@@ -824,7 +864,7 @@ class SignalTests(RunSandboxCase):
                 self.assertEqual(seen, [True])
                 kills = [i for i, (kind, argv, kw) in enumerate(self.events) if argv == ["docker", "kill", "aab-agent-r1"]]
                 self.assertTrue(kills)
-                self.assertEqual(self.events[kills[0]][2].get("timeout"), 30)
+                self.assertEqual(self.events[kills[0]][2].get("timeout"), 10)
                 popen_at = [i for i, (kind, _, _) in enumerate(self.events) if kind == "popen"][0]
                 first_teardown = [i for i, (_, argv, _) in enumerate(self.events) if argv == TEARDOWN[0]][0]
                 self.assertTrue(popen_at < kills[0] < first_teardown)

@@ -92,6 +92,20 @@ Claude Code の egress は設定済み endpoint の `POST /v1/messages` と `POS
 | ツール | `WebFetch`・`WebSearch` は無効にする（上流の修正は公開されている）。MCP は読まない |
 | 片付け | 正常終了・失敗・SIGTERM のいずれでも egress・agent・ネットワークを撤去する。撤去を確認できなければ採点を止める |
 
+## 終了コード
+
+| コード | 意味 |
+|---|---|
+| 2 | 引数・前提の誤り。理由を stderr に 1 行書く |
+| 4 | 候補の起動前に環境の準備が失敗した（起動前の SIGTERM を含む）。`sandbox setup failed: <手順>` を stderr に 1 行書く |
+| 3 | 撤去を確認できない、または候補の起動後にランチャーが失敗した |
+| その他 | 候補コンテナの終了コード |
+
+手順は `network create`、`network isolation check`、`egress start`、`network connect`、`egress ready`、`agent launch` のいずれか。例外の本文はパスを含みうるため書かない。
+候補も同じ値で終了できるため、`bench.run` は `sandbox.json` の `candidate_started` が `true` でない場合に限り、4 を `agent_environment_failed` とする。
+
+`usage.json` は撤去より先に書く。起動後にランチャーが失敗しても、それまでの transcript を集計に残す。
+
 ## プロンプト
 
 agent に渡すのは、bundle の `TASK.md` に、catalog から作った共通の規則（harness rules v1）を足したもの。

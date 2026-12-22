@@ -535,6 +535,28 @@ class CliOutcomes(RunnerCase):
         self.assertTrue(all(entry.kwargs["env"] == env for entry in docker.call_args_list))
         self.assertFalse(self.verify_called())
 
+    def test_sandbox_setup_exit_code_is_infra_error_only_before_the_candidate_starts(self):
+        agent = self.tmp / "sandbox.json"
+        agent.write_text(json.dumps({"name": "sandbox", "argv": [sys.executable, "-m", "bench.sandbox"]}))
+        setup = run.sandbox_launcher.SETUP_FAILED_EXIT
+        for run_id, started, exit_code, expected in (
+                ("setup", False, setup, "agent_environment_failed"),
+                ("other-code", False, 2, "agent_start_failed"),
+                ("candidate-code", True, setup, "budget_metrics_missing")):
+            def launch(argv, cwd, env, *args):
+                Path(env["BENCH_SANDBOX_FILE"]).write_text(json.dumps({
+                    "sandbox_id": env["BENCH_SANDBOX_ID"], "candidate_started": started,
+                    "sandbox_cleanup_verified": True, "client": "codex",
+                }))
+                return {"started": True, "timed_out": False, "exit_code": exit_code}
+
+            with self.subTest(run_id), mock.patch.object(run, "run_agent", side_effect=launch):
+                self.assertEqual(self.cli(agent=agent, run_id=run_id), 3)
+                record = json.loads((self.tmp / "runs" / "ALG-001" / run_id / "run.json").read_text())
+                self.assertEqual((record["status"], record["status_reason"], record["graded"]),
+                                 ("infra_error", expected, False))
+        self.assertFalse(self.verify_called())
+
     def test_cleanup_failure_blocks_grading_even_with_complete_usage(self):
         with mock.patch.object(run.sandbox_launcher, "cleanup", return_value=True) as cleanup:
             self.assertEqual(self.cli("sandbox_cleanup_failed"), 3)
