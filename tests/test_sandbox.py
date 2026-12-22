@@ -746,6 +746,8 @@ class EgressStopFailureTests(RunSandboxCase):
     def test_successful_stop_does_not_kill(self):
         usage = self.run_with({})
         self.assertEqual(self.after_agent(), [self.STOP, self.LOGS])
+        (kw,) = [kw for _, argv, kw in self.events if argv == self.STOP]
+        self.assertEqual(kw.get("timeout"), 10)
         self.assertEqual((usage["tool_calls"], usage["output_tokens"]), (1, 70))
 
     def test_failed_stop_then_successful_kill_recovers_metrics(self):
