@@ -44,9 +44,13 @@ def select_cases(doc, identifiers=None):
 
 def no_links(path):
     path = Path(path).absolute()
-    if any(part.is_symlink() for part in (path, *path.parents)):
-        raise ValueError("symlinked path is forbidden")
-    return path
+    checked = Path(os.sep)  # '//' 始まりも '/' にそろえる
+    for part in path.parts[1:]:
+        # checked に symlink は無いので '..' は字句解決してよい。先にまとめて解決すると link が消える。
+        checked = checked.parent if part == ".." else checked / part
+        if checked.is_symlink():
+            raise ValueError("symlinked path is forbidden")
+    return checked
 
 
 def tree_files(path):
@@ -206,6 +210,7 @@ def build_images(catalog_path, base_image, tag, identifiers=None, agents=None,
     if any(case["id"] == "INT-001" for case in cases):
         if autoware_specs_dir is None:
             raise ValueError("INT-001 requires autoware specs directory")
+        autoware_specs_dir = no_links(autoware_specs_dir)  # 検査とコピーで同じパスを使う
         tree_files(autoware_specs_dir)
 
     def build(context, image, base):
