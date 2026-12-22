@@ -53,7 +53,12 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
-- `tests`: 各テストの suite/name/status
+- `grading_version`: 合否判定の規則の版。現行は `2`（実行されなかったテストを `skip` とし、
+  採点テストの `skip` を合格にしない）。このフィールドが無い過去の記録は版 1 で、
+  版 2 の結果と混ぜて比較せず、書き換えもしない。
+- `tests`: 各テストの suite/name/status。`skip` は次のいずれか: `<skip>` / `<skipped>` 子要素、
+  `result="skipped"`（gtest 1.10 の `GTEST_SKIP()`）、`result="suppressed"` / `status="notrun"`
+  （`DISABLED_`）。`failure` / `error` があれば `fail` を優先する。
 - `counts`: `total` / `pass` / `fail` / `skip`
 - `image`, `package`
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）
@@ -67,11 +72,14 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 
 状態の定義:
 
-- `pass`: 構築が通り、少なくとも 1 つのテストが走り、全テストが合格。
+- `pass`: 構築が通り、少なくとも 1 つのテストが走り、不合格がなく、採点テストに `skip` がない。
 - `task_fail`: コンパイル失敗、いずれかのテスト不合格、テストが 0 件、
   または構築完了後に timeout を超えた走査。
 - `invalid_submission`: 構築は通ったが、`--require-suite` で指定した採点器のスイートから
-  1 件のテストも走らなかった。不合格のテストがあればそちらは無視してこちら優先。
+  1 件のテストも走らなかった（`skip` は走ったと数えない）か、採点テスト（`--tests` の宣言、
+  または `--require-suite` のスイート）に `skip` があった。不合格のテストがあればそちらは
+  無視してこちら優先。`DISABLED_` で始まるスイート名・テスト名は採点器の作者による無効化
+  として除く。採点テスト以外の `skip` は判定を変えないが、合格したテストが 0 件なら `task_fail`。
 - `infra_error`: docker の欠落・image の欠落・OOM による中断、
   構築出力前にcontainerが終了、XMLが読み込めない等、controller/環境の故障。
   構築前に timeout を超えた走査もこちら。
