@@ -124,8 +124,9 @@ def read_key(path, *, private=False):
     """Return the stripped key text read from ``path``.
 
     Raises ``UsageError("key file missing or empty")`` on any read failure or
-    content that is empty after stripping; the key text never appears in a
-    message. With private=True, validate the opened file before reading it.
+    content that is empty after stripping, or ``UsageError`` if the stripped
+    key contains a line break or NUL; the key text never appears in a message.
+    With private=True, validate the opened file before reading it.
     """
     try:
         if private:
@@ -142,6 +143,8 @@ def read_key(path, *, private=False):
     stripped = text.strip()
     if not stripped:
         raise UsageError("key file missing or empty")
+    if LINE_CTL_RE.search(stripped):
+        raise UsageError("key file contains line break or NUL")
     return stripped
 
 
