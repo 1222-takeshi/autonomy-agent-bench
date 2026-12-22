@@ -18,6 +18,7 @@ NOT_RUN_SHAPES = {
     "gtest-1.10 runtime skip": ('status="run" result="skipped"', ""),
     "gtest-1.11 runtime skip": ('status="run" result="skipped"', '<skipped message="synthetic"/>'),
     "gtest disabled": ('status="notrun" result="suppressed"', ""),
+    "status only (no result attribute)": ('status="notrun"', ""),
     "pytest skip": ("", '<skipped type="pytest.skip" message="synthetic"/>'),
     "pytest xfail": ("", '<skipped type="pytest.xfail" message="synthetic"/>'),
 }
