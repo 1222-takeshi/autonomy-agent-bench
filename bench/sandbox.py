@@ -48,6 +48,9 @@ ENDPOINT_RE = re.compile(r"^(?P<scheme>http|https)://"
 # 並列実行では撤去が遅れ、rm が失敗した直後に消えることがある。一覧に残る間だけ間隔を伸ばして
 # 再確認する。合計 111 秒は、Issue #131 で観測した container の die イベントの遅れ(最大約 105 秒)を上回る値。
 CLEANUP_RECHECK_DELAYS = (1, 2, 4, 8, 16, 16, 16, 16, 16, 16)
+# 撤去中の docker コマンド 1 回の上限(秒)。並列実行では egress の停止に 9〜15 秒かかった
+# (Issue #131)ため、観測した最大値の 2 倍にする。応答が早ければ待ち時間は増えない。
+TEARDOWN_TIMEOUT = 30
 
 USAGE_KEYS = ("output_tokens", "input_tokens", "cache_read_input_tokens",
               "num_turns", "result_subtype", "is_error")
@@ -368,9 +371,9 @@ def cleanup(docker, names_obj, cancelled=lambda: False):
     delays = iter(CLEANUP_RECHECK_DELAYS)
     commands = teardown_argvs(names_obj)
     for command in commands:
-        if _docker(docker, command, 10) == 0:
+        if _docker(docker, command, TEARDOWN_TIMEOUT) == 0:
             continue
-        if _docker(docker, command, 10) == 0:
+        if _docker(docker, command, TEARDOWN_TIMEOUT) == 0:
             continue
         # 正常に片付け済みの場合も Docker は rm に非ゼロを返す。
         kind = "network" if command[1] == "network" else "container"
@@ -387,7 +390,7 @@ def _confirmed_absent(docker, query, name, delays, cancelled):
     """Return ``True`` only once a successful listing no longer shows ``name``."""
     while True:
         try:
-            result = docker(query, capture_output=True, text=True, timeout=5)
+            result = docker(query, capture_output=True, text=True, timeout=TEARDOWN_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired, UnicodeError):
             return False
         if result.returncode != 0:
@@ -728,8 +731,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                     # egress を止めてから読み、集計後に別の上流試行が始まるのを防ぐ。
                     name = names_obj["egress"]
                     # stop の失敗時は kill の成功で停止を確認する。どちらも失敗なら読まない。
-                    if (_docker(docker, ["docker", "stop", "--time", "2", name], 10) == 0
-                            or _docker(docker, ["docker", "kill", name], 10) == 0):
+                    if (_docker(docker, ["docker", "stop", "--time", "2", name], TEARDOWN_TIMEOUT) == 0
+                            or _docker(docker, ["docker", "kill", name], TEARDOWN_TIMEOUT) == 0):
                         prefix = {"codex": "responses", "opencode": "chat", "claude-code": "messages"}[client]
                         metrics, metrics_complete, observed = _egress_metrics(docker, name, prefix)
             finally:
@@ -751,7 +754,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
 def _egress_metrics(docker, name, prefix):
     """Collect usage and check that every upstream attempt is accounted for."""
     try:
-        result = docker(["docker", "logs", name], capture_output=True, text=True, timeout=5)
+        result = docker(["docker", "logs", name], capture_output=True, text=True,
+                        timeout=TEARDOWN_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return [], False, 0
     metrics = []

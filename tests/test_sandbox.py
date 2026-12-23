@@ -573,7 +573,7 @@ class RunSandboxTests(RunSandboxCase):
         self.run_it([result()])
         for kind, argv, kw in self.events:
             if kind == "docker" and argv in TEARDOWN:
-                self.assertEqual(kw.get("timeout"), 10, argv)
+                self.assertEqual(kw.get("timeout"), 30, argv)
 
     def test_logs_are_polled_until_ready(self):
         self.logs = ["", "starting\n", "ready 18888\n"]
@@ -747,7 +747,7 @@ class EgressStopFailureTests(RunSandboxCase):
         usage = self.run_with({})
         self.assertEqual(self.after_agent(), [self.STOP, self.LOGS])
         (kw,) = [kw for _, argv, kw in self.events if argv == self.STOP]
-        self.assertEqual(kw.get("timeout"), 10)
+        self.assertEqual(kw.get("timeout"), 30)
         self.assertEqual((usage["tool_calls"], usage["output_tokens"]), (1, 70))
 
     def test_failed_stop_then_successful_kill_recovers_metrics(self):
@@ -758,7 +758,7 @@ class EgressStopFailureTests(RunSandboxCase):
                 self.assertEqual((usage["tool_calls"], usage["output_tokens"], usage["input_tokens"]),
                                  (1, 70, 120))
                 (kw,) = [kw for _, argv, kw in self.events if argv == self.KILL]
-                self.assertEqual(kw.get("timeout"), 10)
+                self.assertEqual(kw.get("timeout"), 30)
 
     def test_unconfirmed_stop_does_not_read_logs(self):
         for outcome in self.FAILURES:
