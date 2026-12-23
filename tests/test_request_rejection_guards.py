@@ -81,7 +81,10 @@ class MessagesRejectionTest(GatewayCase):
 
 class ChatRejectionTest(GatewayCase):
     def send(self, *, message=None, **overrides):
-        document = {"model": "model", "messages": [message or {"role": "user", "content": "hi"}]}
+        messages = [{"role": "user", "content": "hi"}]
+        if message:
+            messages.append(message)
+        document = {"model": "model", "messages": messages}
         document.update(overrides)
         connect = Mock(side_effect=OSError("no upstream in this test"))
         handler = egress._messages_handler(
@@ -99,9 +102,10 @@ class ChatRejectionTest(GatewayCase):
                      {"type": "file", "file": {"file_id": "f"}, "text": "caption"},
                      {"type": "input_audio", "input_audio": {"data": "x"}, "text": "caption"},
                      {"type": "text", "text": {"url": URL}}):
-            with self.subTest(part=part):
-                self.assert_refused(*self.send(message={
-                    "role": "user", "content": [{"type": "text", "text": "hi"}, part]}))
+            for role in ("user", "assistant"):
+                with self.subTest(part=part, role=role):
+                    self.assert_refused(*self.send(message={
+                        "role": role, "content": [{"type": "text", "text": "hi"}, part]}))
 
     def test_unknown_request_and_message_fields_are_rejected(self):
         self.assert_forwarded(*self.send(temperature=0, reasoning_effort="high"))
@@ -110,8 +114,9 @@ class ChatRejectionTest(GatewayCase):
             with self.subTest(field=field):
                 self.assert_refused(*self.send(**{field: value}))
         for field in ("audio", "annotations"):
-            with self.subTest(message_field=field):
-                self.assert_refused(*self.send(message={"role": "user", "content": "hi", field: {}}))
+            for role in ("user", "assistant"):
+                with self.subTest(message_field=field, role=role):
+                    self.assert_refused(*self.send(message={"role": role, "content": "hi", field: {}}))
 
     def test_only_function_tools_are_forwarded(self):
         local = {"type": "function", "function": {"name": "read"}}
@@ -135,13 +140,17 @@ class ResponsesRejectionTest(unittest.TestCase):
 
     def test_additional_tools_are_limited_to_client_side_tools(self):
         local = {"type": "custom", "name": "exec"}
+        function = {"type": "function", "name": "read"}
+        namespace = {"type": "namespace", "tools": [local, function]}
+        message = {"type": "message", "role": "user", "content": "hi"}
 
         def additional(*tools):
-            return [{"type": "additional_tools", "tools": list(tools)}]
+            return [message, {"type": "additional_tools", "tools": list(tools)}]
 
-        self.assertEqual(self.forwarded(input=additional(local))["input"], additional(local))
+        accepted = additional(local, function, namespace)
+        self.assertEqual(self.forwarded(input=accepted)["input"], accepted)
         for tool in ({"type": "web_search"}, {"type": "file_search"}, {"type": "mcp", "server_url": URL},
-                     {"type": "namespace", "tools": [{"type": "web_search"}]}):
+                     {"type": "namespace", "tools": [local, {"type": "web_search"}]}):
             with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "additional Responses tools"):
                 self.forwarded(input=additional(local, tool))
 
