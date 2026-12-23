@@ -19,10 +19,8 @@ class BuildImagesTestCase(GuardTestCase):
 
     def build(self, identifiers=('ALG-001',), *, base=BASE, tag='native', catalog=None, **kwargs):
         kwargs.setdefault('write_catalog', self.output)
-        with contextlib.redirect_stdout(io.StringIO()) as stdout:
-            host.build_images(catalog or self.catalog, base, tag, list(identifiers),
-                              runner=self.runner, **kwargs)
-        return stdout.getvalue()
+        host.build_images(catalog or self.catalog, base, tag, list(identifiers),
+                          runner=self.runner, **kwargs)
 
     def assert_rejected(self, message, **kwargs):
         original = self.catalog.read_bytes()
@@ -90,9 +88,10 @@ class BuildImagesDryRunTests(BuildImagesTestCase):
         specs.mkdir()
         (specs / 'package.xml').write_text('fixture')
         with patch.object(host.tempfile, 'TemporaryDirectory', side_effect=AssertionError('staged')), \
-                patch.object(host.shutil, 'copytree', side_effect=AssertionError('copied')):
-            lines = self.build(['ALG-001', 'INT-001'], agents=['codex'], autoware_specs_dir=specs,
-                               dry_run=True).splitlines()
+                patch.object(host.shutil, 'copytree', side_effect=AssertionError('copied')), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.build(['ALG-001', 'INT-001'], agents=['codex'], autoware_specs_dir=specs, dry_run=True)
+        lines = stdout.getvalue().splitlines()
         self.runner.assert_not_called()
         self.assertFalse(self.output.exists())
         note = '# INT-001: stage Dockerfile + autoware_component_interface_specs in temporary context'
