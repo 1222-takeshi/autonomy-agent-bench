@@ -154,7 +154,7 @@ class UpstreamPinTest(TempCase):
 
 
 class IsolationAndVersionTest(unittest.TestCase):
-    def test_network_must_be_an_internal_bridge(self):
+    def test_only_an_isolated_bridge_network_is_accepted(self):
         for internal, driver, expected in ((True, "bridge", True), (False, "bridge", False),
                                            (None, "bridge", False), (True, "host", False)):
             with self.subTest(internal=internal, driver=driver):
