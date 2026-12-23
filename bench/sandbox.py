@@ -46,7 +46,7 @@ ENDPOINT_RE = re.compile(r"^(?P<scheme>http|https)://"
                          r"(?::(?P<port>[0-9]+))?"
                          r"(?:/)?$")
 # 並列実行では撤去が遅れ、rm が失敗した直後に消えることがある。一覧に残る間だけ間隔を伸ばして
-# 再確認する。合計 111 秒は、Issue #131 で観測した最大約 105 秒の遅れを上回る値。
+# 再確認する。合計 111 秒は、Issue #131 で観測した container の die イベントの遅れ(最大約 105 秒)を上回る値。
 CLEANUP_RECHECK_DELAYS = (1, 2, 4, 8, 16, 16, 16, 16, 16, 16)
 
 USAGE_KEYS = ("output_tokens", "input_tokens", "cache_read_input_tokens",

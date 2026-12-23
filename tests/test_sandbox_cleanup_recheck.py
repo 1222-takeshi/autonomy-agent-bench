@@ -174,6 +174,11 @@ class RunSandboxRecheckTests(RunSandboxCase):
         self.assertEqual(self.run_with_late_egress_removal([True, False], hook), (3, False))
         self.assertEqual(sum(argv[:3] == ["docker", "container", "ls"] for argv in self.docker_calls()), 1)
 
+    def test_a_signal_during_a_wait_ends_the_wait(self):
+        time.sleep.side_effect = lambda _: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        self.assertEqual(self.run_with_late_egress_removal([True, True, False]), (3, False))
+        self.assertEqual(time.sleep.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
