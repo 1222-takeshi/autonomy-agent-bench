@@ -27,28 +27,26 @@ class NetworkInspectTest(unittest.TestCase):
     def test_failed_inspect_never_counts_as_isolated(self):
         self.assertTrue(self.isolated(0))
         # 失敗した inspect の出力が分離済みに見えても、信用しない。
-        self.assertFalse(self.isolated(1))
+        for returncode in (1, -9):
+            with self.subTest(returncode=returncode):
+                self.assertFalse(self.isolated(returncode))
 
 
 class VersionProbeContainmentTest(unittest.TestCase):
     def test_version_probe_runs_the_image_without_network_or_privileges(self):
-        for client, output in (("codex", "codex-cli " + codex.VERSION),
-                               ("opencode", "opencode v" + opencode.VERSION),
-                               ("claude-code", "2.0.0 (Claude Code)")):
+        home = ["--tmpfs", "/home/bench:rw,size=64m,uid=1000,gid=1000,mode=0700"]
+        for client, binary, output, mounts in (
+                ("codex", "codex", "codex-cli " + codex.VERSION, []),
+                ("opencode", "opencode", "opencode v" + opencode.VERSION, home),
+                ("claude-code", "claude", "2.1.293 (Claude Code)", [])):
             with self.subTest(client=client):
                 docker = Mock(return_value=SimpleNamespace(returncode=0, stdout=output + "\n"))
                 sandbox._client_version(docker, client, IMAGE)
-                argv = docker.call_args.args[0]
-                options = argv[:argv.index(IMAGE)]
-                self.assertEqual(options[:3], ["docker", "run", "--rm"])
-                self.assertIn("--pull=never", options)
-                self.assertIn("--read-only", options)
-                for flag, value in (("--network", "none"), ("--user", "1000:1000"),
-                                    ("--cap-drop", "ALL"), ("--security-opt", "no-new-privileges")):
-                    self.assertEqual([options[i + 1] for i, option in enumerate(options) if option == flag],
-                                     [value], flag)
-                for flag in ("--mount", "-v", "--volume", "--privileged", "--cap-add"):
-                    self.assertNotIn(flag, options)
+                # 引数の追加も検出するため、argv 全体を比べる。
+                self.assertEqual(docker.call_args.args[0], [
+                    "docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+                    "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                    *mounts, *sandbox.CLEAR_PROXY_ENV, "--entrypoint", binary, IMAGE, "--version"])
 
 
 class LauncherReexecTest(unittest.TestCase):
@@ -85,7 +83,7 @@ class OpenCodeMountPathTest(unittest.TestCase):
     def test_paths_that_could_add_mount_options_are_rejected(self):
         self.assertEqual(self.preflight(), ("http", "192.0.2.10", 8080))
         for field in ("workspace", "prompt", "key"):
-            for suffix in (",readonly=false", '"', "\n", "\x7f"):
+            for suffix in (",readonly=false", '"', "\x00", "\n", "\r", "\x1f", "\x7f"):
                 with self.subTest(field=field, suffix=suffix):
                     with self.assertRaisesRegex(sandbox.UsageError, "safe for --mount"):
                         self.preflight(**{field: "/bench/" + field + suffix})
