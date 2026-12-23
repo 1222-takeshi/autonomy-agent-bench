@@ -14,7 +14,7 @@ python3 -m bench.host_env export-cache --catalog cases/catalog.json --cache-dir 
 
 `--case ALG-001` を繰り返せば対象を限定できる。省略時は全readyケース。bundleのSHA-256とhidden_testsの非空・通常ファイル・symlink不在・全ファイルを読み切れることを検証する。check-cacheの終了値は成功0、成果物の検証失敗1、使用法・catalogエラー2。hidden_tests自体の内容の正しさや参照修正の合格を保証する検査ではない。
 
-移送対象は `bundles/<CASE>-v1.tar` と `private/<CASE>/hidden_tests/**` のみ。参照解・patch・run・logは含めない。privateディレクトリは0700、ファイルは0600で出力する。tarも0600で作り、メンバーに同じ権限を設定する。空でない出力先と既存tarは上書きしない。出力は同じfilesystemの一時ディレクトリ `.export-*` に書き終えてから公開し、途中で失敗した場合は一時出力を削除する（`--dest` の未作成だった親ディレクトリは残る）。processが強制終了された場合は `.export-*` が残り得るため、中身を確認して手動で片付ける。移送には非公開の安全な経路を使い、展開後もcheck-cacheを実行する。採点controllerだけがhidden_testsを読み、candidateへ隠しテスト・参照解・Docker socket・秘密情報を渡さない。[隔離設定](sandbox.md)も守る。
+移送対象は `bundles/<CASE>-v1.tar` と `private/<CASE>/hidden_tests/**` のみ。参照解・patch・run・logは含めない。privateディレクトリは0700、ファイルは0600で出力する。tarも0600で作り、メンバーに同じ権限を設定する。空でない出力先と既存tarは上書きしない。出力は同じfilesystemの一時ディレクトリ `.export-*` に書き終えてから公開し、途中で失敗した場合は一時出力を削除する（`--dest` の未作成だった親ディレクトリは残る）。processが強制終了された場合は `.export-*` や0 byteのtarが残り得るため、中身を確認して手動で片付ける。移送には非公開の安全な経路を使い、展開後もcheck-cacheを実行する。採点controllerだけがhidden_testsを読み、candidateへ隠しテスト・参照解・Docker socket・秘密情報を渡さない。[隔離設定](sandbox.md)も守る。
 
 ## ネイティブイメージの構築
 

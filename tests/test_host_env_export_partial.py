@@ -198,6 +198,54 @@ class PublishTests(PartialExportTestCase):
         self.assert_fails_without_residue(OSError, lambda: patch.object(host.os, 'rename', rename),
                                           outputs=('new dest', 'empty dest'))
 
+    def test_interrupt_right_after_a_rename_rolls_it_back(self):
+        real_rename = os.rename
+
+        for top in ('bundles', 'private'):
+            def rename(source, target):
+                real_rename(source, target)
+                if Path(target).name == top and Path(source).parent.name.startswith('.export-'):
+                    raise KeyboardInterrupt
+
+            with self.subTest(top=top):
+                dest = self.out / top
+                with patch.object(host.os, 'rename', rename), self.assertRaises(KeyboardInterrupt):
+                    self.export(dest=dest)
+                self.assertFalse(dest.exists())
+
+    def test_interrupt_while_publishing_tar_leaves_nothing(self):
+        with patch.object(host.os, 'replace', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.export(tar=self.out / 'cache.tar')
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_tar_is_staged_next_to_the_output(self):
+        """別の filesystem への --tar が EXDEV にならない。"""
+        real_replace, sources = os.replace, []
+
+        def replace(source, target):
+            sources.append(Path(source))
+            return real_replace(source, target)
+
+        with patch.object(host.os, 'replace', replace):
+            self.export(tar=self.out / 'cache.tar')
+        self.assertEqual([source.parent.parent for source in sources], [self.out])
+
+    def test_file_created_at_destination_during_export_is_not_touched(self):
+        dest = self.out / 'dest'
+        real_entries = host.tree_entries
+
+        def entries(path):
+            if not dest.exists():
+                dest.write_text('other')
+                dest.chmod(0o644)
+            return real_entries(path)
+
+        with patch.object(host, 'tree_entries', entries), patch.object(host, 'check_cache', return_value=[]):
+            with self.assertRaises(FileExistsError):
+                self.export(dest=dest)
+        self.assertEqual((dest.read_text(), dest.stat().st_mode & 0o777), ('other', 0o644))
+
     def test_content_added_to_destination_during_export_is_kept(self):
         dest = self.out / 'dest'
         real_copy = host.shutil.copyfileobj

@@ -156,6 +156,8 @@ def export_directory(source, entries, target):
         target.mkdir(mode=0o700, parents=True)
         created = True
     except FileExistsError:
+        if not target.is_dir():
+            raise  # 検査後に作られたファイルは権限も変えない
         created = False
     try:
         target.chmod(0o700)
@@ -165,15 +167,16 @@ def export_directory(source, entries, target):
             write_tree(source, entries, staging)
             if [path.name for path in target.iterdir()] != [staging.name]:
                 raise ValueError("destination must be empty")
-            moved = []
+            tops = ("bundles", "private")
             try:
                 # check-cache は両方を要求するので、片方だけの状態は合格しない。
-                for top in ("bundles", "private"):
+                for top in tops:
                     os.rename(staging / top, target / top)
-                    moved.append(top)
             except BaseException:
-                for top in moved:
-                    os.rename(target / top, staging / top)
+                # staging から無くなったものが移動済み。rename 直後の割り込みも戻せる。
+                for top in tops:
+                    if not (staging / top).exists():
+                        os.rename(target / top, staging / top)
                 raise
     except BaseException:
         if created:
