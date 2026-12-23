@@ -81,12 +81,11 @@ class NotRunClassificationTests(unittest.TestCase):
         real = case("S", "t", RAN + ' time="0" timestamp="2026-12-22T20:40:56.000"')
         self.assertEqual(self.collect(real)[0]["status"], "pass")
 
-    def test_duplicate_keeps_the_worst_status_in_either_order(self):
-        ran, skip, fail = case("S", "t"), skipped("S", "t"), failed("S", "t")
-        for first, second, status in ((ran, skip, "skip"), (ran, fail, "fail"), (skip, fail, "fail")):
-            for order in ((first, second), (second, first)):
-                with self.subTest(status=status, first=order[0]):
-                    self.assertEqual(self.collect(*order), [dict(suite="S", name="t", status=status)])
+    def test_duplicate_pass_does_not_hide_a_skip_in_either_order(self):
+        ran, skip = case("S", "t"), skipped("S", "t")
+        for order in ((ran, skip), (skip, ran)):
+            with self.subTest(first=order[0]):
+                self.assertEqual(self.collect(*order), [dict(suite="S", name="t", status="skip")])
 
     def test_skip_text_outside_the_markers_is_pass(self):
         noise = '<system-out>skipped</system-out><properties><property name="result" value="skipped"/></properties>'

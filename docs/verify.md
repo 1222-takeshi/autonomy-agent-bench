@@ -55,7 +55,9 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `grading_version`: 合否判定の規則の版。現行は `2`（実行されなかったテストを `skip` とし、
   採点テストの `skip` を合格にしない）。このフィールドが無い過去の記録は版 1 で、
-  版 2 の結果と混ぜて比較せず、書き換えもしない。
+  版 2 の結果と混ぜて比較せず、書き換えもしない。`bench.run` は同じ版を `run.json` にも記録し、
+  `bench.report` は版ごとに行を分ける。`bench.saved_evidence` が照合するのは記録の同一性だけで、
+  版は区別しない。
 - `tests`: 各テストの suite/name/status。`skip` は次のいずれか: `<skip>` / `<skipped>` 子要素、
   `result="skipped"`（gtest 1.10 の `GTEST_SKIP()`）、`result="suppressed"` / `status="notrun"`
   （`DISABLED_`）、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年。gtest が一度も

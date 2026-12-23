@@ -417,7 +417,7 @@ def _redact_agent_argv(argv):
 
 
 def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
-                    violations, graded, verify_obj, verify_note, status, reason,
+                    violations, graded, verify_obj, verify_note, grading_version, status, reason,
                     start_dt, end_dt, duration):
     """Assemble the ``run.json`` document from the collected run state."""
     case = ctx["case"]
@@ -457,6 +457,8 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
         "verify": verify_obj,
         "verify_note": verify_note,
         "verify_cmd": ctx["verify_cmd"],
+        # Rules behind the status: the grader's own when it ran, else this checkout's.
+        "grading_version": grading_version,
         "start_utc": _iso(start_dt),
         "end_utc": _iso(end_dt),
         "duration_seconds": duration,
@@ -712,6 +714,9 @@ def _execute(args, ctx):
 
     verify_obj, verify_note_out = _verify_summary(
         run_dir, grade_invoked, verify_record, verify_note)
+    # A grader record without the field was written under the first rules.
+    grading_version = (verify_record.get("grading_version", 1) if verify_obj
+                       else verify.GRADING_VERSION)
 
     if override_reason and agent_result.get("started") and not agent_result.get("sandbox_cleanup_failed"):
         status, reason = ("invalid_submission", override_reason)
@@ -723,7 +728,7 @@ def _execute(args, ctx):
 
     manifest = _build_manifest(
         ctx, agent_result, usage, usage_note, exceeded, changes, violations,
-        graded, verify_obj, verify_note_out, status, reason, start_dt, end_dt,
+        graded, verify_obj, verify_note_out, grading_version, status, reason, start_dt, end_dt,
         duration)
     _write_manifest(run_dir / "run.json", manifest)
 

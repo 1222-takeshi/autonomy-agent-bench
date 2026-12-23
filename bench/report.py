@@ -3,7 +3,8 @@
 ``bench.run`` writes one ``run.json`` manifest per case/run under
 ``<runs-dir>/<case id>/<run id>/run.json``. This module reads those manifests
 without running a model or Docker and summarises them into a Markdown (or JSON)
-table with one row per case, agent, client version and upstream response model.
+table with one row per case, agent, client version, upstream response model and
+grading version.
 The output never carries the agent argv, environment values or host paths,
 which may hold local or secret data.
 """
@@ -20,10 +21,10 @@ SCHEMA_VERSION = 1
 NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.md)."
 
 HEADER = (
-    "| case | agent | client | model | runs | pass | task_fail | invalid | infra | incomplete "
+    "| case | agent | client | model | grading | runs | pass | task_fail | invalid | infra | incomplete "
     "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools "
     "| response model |\n"
-    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
+    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
 )
 # float(n) and n / d round to nearest and raise OverflowError once the result
 # reaches this halfway point above the largest float; json.loads accepts ints
@@ -150,9 +151,16 @@ def _client_identity(record):
     return ("", "")
 
 
-def summarize(runs):
-    """Collapse runs by case, agent, client version and upstream response model.
+def _grading_version(record):
+    """Version of the pass/fail rules; records from before the field are 1."""
+    value = _info_of(record, "grading_version")
+    return value if type(value) is int and value >= 1 else 1
 
+
+def summarize(runs):
+    """Collapse runs by case, agent, client version, response model and grading version.
+
+    Results graded under different rules are not comparable, so they never share a row.
     ``infra_error`` and incomplete runs are counted and shown, but excluded from
     ``scored`` and from the medians. A duration that is not finite or is negative,
     and a negative usage count, are ignored (``json.loads`` accepts NaN and
@@ -177,10 +185,11 @@ def summarize(runs):
         response_model = _info_of(run["record"], "agent", "sandbox", "response_model")
         if not isinstance(response_model, str) or not response_model.strip():
             response_model = ""
-        grouped.setdefault((*key, version, response_model), []).append(run)
+        grading = _grading_version(run["record"])
+        grouped.setdefault((*key, version, response_model, grading), []).append(run)
 
     rows = []
-    for (case_id, agent, client, version, response_model), group in sorted(grouped.items()):
+    for (case_id, agent, client, version, response_model, grading), group in sorted(grouped.items()):
         scored = [r for r in group if r["status"] in SCORED_STATUSES]
 
         model = None
@@ -224,6 +233,7 @@ def summarize(runs):
             "client_version": version or None,
             "model": model,
             "response_model": response_model or None,
+            "grading_version": grading,
             "runs": len(group),
             "pass": counts["pass"],
             "task_fail": counts["task_fail"],
@@ -266,7 +276,7 @@ def to_markdown(rows):
         client = " ".join(value for value in (row.get("client"), row.get("client_version")) if value)
         cells = [
             _str_cell(row["case_id"]), _str_cell(row["agent"]), _str_cell(client or None),
-            _str_cell(row["model"]),
+            _str_cell(row["model"]), _int_cell(row.get("grading_version")),
             _int_cell(row["runs"]), _int_cell(row["pass"]), _int_cell(row["task_fail"]),
             _int_cell(row["invalid_submission"]), _int_cell(row["infra_error"]),
             _int_cell(row["incomplete"]), _rate_cell(row),

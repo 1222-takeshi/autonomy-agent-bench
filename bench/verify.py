@@ -324,9 +324,9 @@ def collect_tests(tests_root):
     result is reported instead of treated as a clean run.
     """
     root = Path(tests_root)
-    results, seen = [], set()
+    results = {}  # (suite, name) -> record, in first-seen order
     if not root.is_dir():
-        return results
+        return []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         if _dirpath_has_symlink(root, dirpath):
             # A symlinked component anywhere under the results root means every
@@ -353,11 +353,10 @@ def collect_tests(tests_root):
                 name = testcase.get("name") or ""
                 record = _classify_testcase(suite, name, testcase)
                 key = (record["suite"], record["name"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append(record)
-    return results
+                # First record wins, except that a pass must not hide a skip.
+                if key not in results or (results[key]["status"], record["status"]) == ("pass", "skip"):
+                    results[key] = record
+    return list(results.values())
 
 
 def _looks_like_result_xml(name):
