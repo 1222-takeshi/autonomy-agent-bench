@@ -1,9 +1,9 @@
 """Pins the egress gateway's rejection of requests that could reach beyond the sandbox.
 
 The candidate has no network, so a server-side tool, a referenced URL or an
-unknown request field forwarded upstream would give it one. Each rejection
-fails the test when its guard is removed from the source; accepted cases are the
-controls. Clients and upstreams are fakes: nothing listens on or connects to a
+unknown request field forwarded upstream would give it one. Accepted cases are
+the controls. Invalid list entries follow a valid one, so checking only the first
+entry is not enough. Clients and upstreams are fakes: nothing listens on or connects to a
 socket, and every credential is a synthetic value.
 """
 import json
@@ -62,6 +62,7 @@ class MessagesRejectionTest(GatewayCase):
                 [{"type": "document", "source": {"type": "url", "url": URL}}],
                 [{"type": "image", "source": {"type": "url", "url": URL}}],
                 [{"type": "text", "text": "hi"}, {"type": "document", "source": {"type": "file", "file_id": "f"}}],
+                [{"type": "tool_result", "content": "x"}],
                 {"type": "text", "text": "hi"}):
             with self.subTest(rejected=system):
                 self.assert_refused(*self.send(system=system))
@@ -75,7 +76,7 @@ class MessagesRejectionTest(GatewayCase):
         for tool in (dict(local, type="web_search_20250305"), dict(local, type="bash_20250124"),
                      {"name": "Bash"}, {"name": "Bash", "input_schema": "object"}):
             with self.subTest(rejected=tool):
-                self.assert_refused(*self.send(tools=[tool]))
+                self.assert_refused(*self.send(tools=[local, tool]))
 
 
 class ChatRejectionTest(GatewayCase):
@@ -96,9 +97,11 @@ class ChatRejectionTest(GatewayCase):
         for part in ({"type": "image_url", "image_url": {"url": URL}},
                      {"type": "image_url", "image_url": {"url": URL}, "text": "caption"},
                      {"type": "file", "file": {"file_id": "f"}, "text": "caption"},
+                     {"type": "input_audio", "input_audio": {"data": "x"}, "text": "caption"},
                      {"type": "text", "text": {"url": URL}}):
             with self.subTest(part=part):
-                self.assert_refused(*self.send(message={"role": "user", "content": [part]}))
+                self.assert_refused(*self.send(message={
+                    "role": "user", "content": [{"type": "text", "text": "hi"}, part]}))
 
     def test_unknown_request_and_message_fields_are_rejected(self):
         self.assert_forwarded(*self.send(temperature=0, reasoning_effort="high"))
@@ -111,11 +114,13 @@ class ChatRejectionTest(GatewayCase):
                 self.assert_refused(*self.send(message={"role": "user", "content": "hi", field: {}}))
 
     def test_only_function_tools_are_forwarded(self):
-        self.assert_forwarded(*self.send(tools=[{"type": "function", "function": {"name": "read"}}]))
+        local = {"type": "function", "function": {"name": "read"}}
+        self.assert_forwarded(*self.send(tools=[local]))
         for tool in ({"type": "web_search", "function": {"name": "read"}},
                      {"function": {"name": "read"}}):
             with self.subTest(tool=tool):
-                self.assert_refused(*self.send(tools=[tool]))
+                self.assert_refused(*self.send(tools=[local, tool]))
+        self.assert_refused(*self.send(tools={}))
 
 
 class ResponsesRejectionTest(unittest.TestCase):
@@ -129,18 +134,19 @@ class ResponsesRejectionTest(unittest.TestCase):
         return json.loads(body)
 
     def test_additional_tools_are_limited_to_client_side_tools(self):
-        def additional(tool):
-            return [{"type": "additional_tools", "tools": [tool]}]
-
         local = {"type": "custom", "name": "exec"}
+
+        def additional(*tools):
+            return [{"type": "additional_tools", "tools": list(tools)}]
+
         self.assertEqual(self.forwarded(input=additional(local))["input"], additional(local))
         for tool in ({"type": "web_search"}, {"type": "file_search"}, {"type": "mcp", "server_url": URL},
                      {"type": "namespace", "tools": [{"type": "web_search"}]}):
             with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "additional Responses tools"):
-                self.forwarded(input=additional(tool))
+                self.forwarded(input=additional(local, tool))
 
     def test_client_metadata_is_not_sent_upstream(self):
-        body = self.forwarded(client_metadata={"workspace": "/home/fixture"}, prompt_cache_key="k")
+        body = self.forwarded(client_metadata={"workspace": "fixture-workspace"}, prompt_cache_key="k")
         self.assertNotIn("client_metadata", body)
         self.assertEqual(body["prompt_cache_key"], "k")
 
