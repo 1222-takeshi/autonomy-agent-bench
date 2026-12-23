@@ -24,6 +24,7 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 - Flash Nextは2026-12-20 UTC開始、FP4・TensorFold・native arm64。*採点済みは8／0／0件（計8件）、未採点インフラエラーは4／12／12件（計28件）で、表では固定分母に含めます。採点済み8件は全合格で、0/12は採点不合格12件という意味ではありません。平均は1／2／4並列で1029.74／138.35／89.09秒。`budget_metrics_missing` 28件のうち27件はproviderの `NoRoom` エラーで終了、1件は完了したもののegressの指標が欠損。短い経過時間を正常なモデル応答速度と解釈しません。要求モデルは `qwen3.8-flash-next-fp4`、実応答モデルは採点済み8件で一致、他28件は未記録。cache読取は8件で計測、28件で欠損。保存launcherのhashは照合済みですが、OpenCode Dockerfileはマニフェストに固定されていません。過去記録は別扱いです。
 - OpenCode 2.5.1は隔離コンテナ、4 CPU・8 GiB、壁時計3,600秒、出力128,000 token、モデル発行tool 200回・上流200 request、採点上限1,800秒。実行時Dockerfileの保存証跡は不完全です。Qwen4はNVFP4・arm64で、2 台構成とimage IDが異なります。Sonnetは2026年10月のcloudモデル・host上のClaude Codeで、版と保存launcherが未確認。平均は逐次12件のみです。
 - クライアント・隔離・tool権限・image・cache・実行条件の同等性を全行で確認した順位表ではありません。条件差・欠損を注記して測定済み値を掲載します。詳細なUTC日付・試行別結果・SHA-256はリンク先、[掲載規約](../AGENTS.md#benchmark-invariants)と[英語版の参考表](../README.md#reference-results)も参照してください。
+- 12月の DGX Spark で4ケースを各1回実行した記録の測定条件は [December 2026 DGX Spark runs](run-records.md#december-2026-dgx-spark-runs) を参照してください。各3試行に満たないため主比較表には含めません。
 
 ## ケース
 

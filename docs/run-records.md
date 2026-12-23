@@ -124,6 +124,46 @@
 | FEAT-001 | pass | graded | 196/196 | 18/18 | 3390.782904737018 | 39 | 38 | 3235142 | 71606 | 381528 | df32b6ee9e1b31906a70cb9ec6dce00c4a90f141093c5d5bea1f2fb45f5d88af |
 | FEAT-001 | pass | graded | 181/181 | 18/18 | 2066.362370549992 | 40 | 39 | 2045292 | 40960 | 505044 | 006fda3f23ee9b1d067b335a53b7a9b7abd7770f0cf46ab5569142a4c88b8a4f |
 
+## December 2026 DGX Spark runs
+
+2026-12-16〜17（UTC）開始の Claude Code（Docker）実行6構成の測定条件。試行ごとの値は各構成の節を参照する。4ケース各1回（構成ごとに4試行、計24試行）で各ケース3試行に満たないため、主比較表には掲載しない（[掲載条件](../AGENTS.md#benchmark-invariants)）。
+
+| 記録 | ハードウェア | 要求モデル | 推論サーバーの構成 |
+| --- | --- | --- | --- |
+| [deepseek-mia](#deepseek-mia) | 2 台 Spark | DeepSeek-V4.1-Flash-1214 | TensorFold / Mia EXL3 |
+| [ornith-dec](#ornith-dec) | 1 台 Spark | ornith-1.5-35b-a3b-nvfp4 | vLLM / NVFP4 |
+| [qwen38-dec](#qwen38-dec) | 1 台 Spark | Qwen3.8-Flash-Next | TensorFold / FP4、コンテキスト長 131,072、KV FP8、MTP、4 スロット、Anthropic 互換 shim を経由 |
+| [deepseek-1bit-32k](#deepseek-1bit-32k) | 1 台 Spark | DeepSeek-V4.1-Flash-1214 UD-IQ1_S (GGUF) | llama.cpp、`--n-cpu-moe 16`、コンテキスト長 32,768 |
+| [deepseek-2bit](#deepseek-2bit) | 1 台 Spark | DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL (GGUF) | llama.cpp、`--cpu-moe`、コンテキスト長 32,768 |
+| [deepseek-1bit-128k](#deepseek-1bit-128k) | 1 台 Spark | DeepSeek-V4.1-Flash-1214 UD-IQ1_S (GGUF) | llama.cpp、`--n-cpu-moe 16`、コンテキスト長 131,072、1 スロット |
+
+**6構成で共通の条件**
+
+- クライアントは Claude Code 2.1.293（Docker）。ケースコンテナの外向き通信は egress 中継のみ。思考設定はモデル既定、1応答の出力上限は 16,384 トークン。
+- 予算は実行 3,600 秒、出力 128,000 トークン、200 ツール呼び出し。`--max-turns 200`。
+- 候補コンテナは 4 CPU・8 GiB、ビルド並列度 4。採点コンテナはネットワークなし、4 CPU・8 GiB。
+- runner と grader は `27f1caa`、採点の上限は 1,200 秒（作業時の運用記録による）。
+- 24試行は1件ずつ実行し、時間の重なりはない。
+
+ケースごとの入力とイメージは6構成で一致する（値は先頭12桁）。
+
+| Case | Agent image | Grading image | Bundle SHA-256 | Grader tests SHA-256 |
+| --- | --- | --- | --- | --- |
+| ALG-001 | df233b931452 | 09653c30a388 | 5a19c9406d93 | e46ba6b3cee1 |
+| ALG-002 | e35f33cf819d | 14124afddfa1 | 2be1d8678b71 | 37c11c4061a8 |
+| INT-001 | c42f8182c574 | 75428231f43e | 97957969ebcd | 409d0448b0a1 |
+| FEAT-001 | 3618aa1325f1 | 40e23241672d | 6f3379215a13 | 51edb337c37f |
+
+egress 中継のイメージは全試行で 09653c30a388、catalog の SHA-256 は a9dd69c5e8b9。
+
+**比較時の注意**
+
+- 推論サーバー、量子化、コンテキスト長、ハードウェア台数が構成ごとに異なる。モデル単独の優劣を示す結果ではない。
+- [32K](#deepseek-1bit-32k) では ALG-001・INT-001・FEAT-001 がコンテキスト長の上限、ALG-002 がクライアントの1応答の出力上限で終了した。[2-bit](#deepseek-2bit) では ALG-002・INT-001・FEAT-001 がコンテキスト長の上限で終了した。これらの runner の終了理由は `graded`。
+- 未採点は4試行で、すべて `wall_budget_exceeded`（[ornith-dec](#ornith-dec) FEAT-001、[2-bit](#deepseek-2bit) ALG-001、[1-bit 128K](#deepseek-1bit-128k) INT-001・FEAT-001）。[qwen38-dec](#qwen38-dec) FEAT-001 は編集範囲外の変更で `invalid_submission`。
+- 実行記録に実応答モデル欄（`agent.sandbox.response_model`）はない。クライアント transcript のモデル名は要求モデルと一致する（クライアントが生成したエラー応答を除く）。
+- Agent image の Dockerfile の保存版と、cache 条件の同等性は未確認。
+
 ## ornith-dec
 
 **Ornith 1.5 35B-A3B (NVFP4)** · 2026-12-16 · Claude Code (Docker).
