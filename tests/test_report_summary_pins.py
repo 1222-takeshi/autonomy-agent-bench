@@ -182,6 +182,9 @@ class FilterTests(PinCase):
         self.assertEqual(self.filtered("--agent", "alpha"), [("ALG-001", "alpha")])
         self.assertEqual(self.filtered("--case", "ALG"), [])
         self.assertEqual(self.filtered("--agent", "128k"), [])
+        self.assertEqual(self.filtered("--case", "001"), [])
+        self.assertEqual(self.filtered("--case", "alg-001"), [])
+        self.assertEqual(self.filtered("--agent", "ALPHA"), [])
 
 
 if __name__ == "__main__":
