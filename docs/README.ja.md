@@ -60,6 +60,7 @@ python3 -m bench.catalog cases/catalog.json --require-ready
 
 - [cases/catalog.json](../cases/catalog.json): 候補と再現・昇格条件。revision等の未決値はnull。
 - [ケース作成規約](case-conventions.md)
+- [言語横断の題材対応表](language-matrix.md): Python・C++・Rust の共通仕様と移植順（英語）。
 - [docs/protocol.md](protocol.md): 入出力、採点、状態遷移、データ境界。
 - [docs/verify.md](verify.md): 隔離containerで1パッケージを構築・テストする採点controller。
 - [docs/runner.md](runner.md): readyケースを1回agentに解かせ、編集範囲・予算・改変を確かめて採点し、実行記録を残すrunner。

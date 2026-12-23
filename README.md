@@ -73,6 +73,7 @@ The last command passes because all cases are ready. Passing `--require-ready` d
 
 - [cases/catalog.json](cases/catalog.json): candidates and the criteria for reproduction and promotion. Undecided values, such as revisions, are null.
 - [Case conventions](docs/case-conventions.md)
+- [Cross-language topic matrix](docs/language-matrix.md): common contract and porting order for Python, C++ and Rust units.
 - [docs/protocol.md](docs/protocol.md): inputs and outputs, scoring, state transitions, and data boundaries.
 - [docs/verify.md](docs/verify.md): scoring controller that builds and tests a single package in an isolated container.
 - [docs/runner.md](docs/runner.md): runner that gives an agent one attempt at a ready case, checks the edit scope, budget, and tampering, grades the attempt, and records the run.
