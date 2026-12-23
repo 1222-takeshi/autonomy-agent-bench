@@ -1,4 +1,5 @@
 """深くネストした JSON の catalog を、両 CLI が読込み失敗(終了コード 2)として扱うことを固定する。"""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -33,8 +34,12 @@ class DeepCatalogTests(unittest.TestCase):
     def test_catalog_cli_rejects_deep_nesting(self):
         for name, text in DEEP.items():
             with self.subTest(name):
+                with self.assertRaises(RecursionError):
+                    json.loads(text)  # 前提: この入力は構文エラーより先に再帰上限に達する
                 self.catalog.write_text(text, encoding="utf-8")
-                self.assert_rejected(self.run_module("bench.catalog", str(self.catalog)))
+                result = self.run_module("bench.catalog", str(self.catalog))
+                self.assert_rejected(result)
+                self.assertIn("while decoding a JSON", result.stderr)
 
     def test_host_env_commands_reject_deep_nesting_without_output(self):
         absent = str(self.tmp / "absent")
