@@ -112,7 +112,7 @@ def main():
     try:
         document = json.loads(args.catalog.read_text(encoding="utf-8"))
         errors = validate(document, args.require_ready)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         errors = [str(error)]
     if errors:
         print("\n".join(errors), file=sys.stderr)

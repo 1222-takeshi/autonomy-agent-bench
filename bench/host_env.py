@@ -24,7 +24,10 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 
 
 def load_catalog(path):
-    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except RecursionError:
+        raise ValueError("catalog is nested too deeply") from None
     errors = catalog.validate(doc)
     if errors:
         raise ValueError("; ".join(errors))
