@@ -106,6 +106,12 @@ class ClientVersionTests(PinCase):
         self.add_versioned("r5", version="4.0", client="opencode")
         self.assertEqual(self.rows_of(), [("1.0", 2, 1)])
 
+    def test_version_is_not_borrowed_when_the_configuration_has_several(self):
+        self.add_versioned("r1", version="1.0")
+        self.add_versioned("r2", version="2.0")
+        self.add_versioned("r3", "infra_error", version=None)
+        self.assertEqual(self.rows_of(), [(None, 1, 1), ("1.0", 1, 0), ("2.0", 1, 0)])
+
     def test_non_str_client_version_is_reported_as_unrecorded(self):
         for index, bad in enumerate((174, 1.5, ["1.0"], {"v": "1.0"})):
             with self.subTest(version=bad):
