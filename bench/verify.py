@@ -23,6 +23,9 @@ from pathlib import Path
 from bench.workspace import IGNORED_ANY, IGNORED_TOP
 
 SCHEMA_VERSION = 1
+# Version of the pass/fail rules, recorded in every result. 2: a test that did not
+# run is a skip, and a skipped grader test cannot pass. Records without it are 1.
+GRADING_VERSION = 2
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -291,11 +294,20 @@ def run_in_docker(argv, timeout):
 
 
 def _classify_testcase(suite, name, testcase):
-    """failure/error beat skip regardless of child order; skip applies only if nothing failed."""
+    """failure/error beat skip regardless of child order; skip applies only if nothing failed.
+
+    Not-run forms: a ``<skip>``/``<skipped>`` child (gtest 1.11+, pytest), only
+    attributes (gtest 1.10 ``result="skipped"``; DISABLED_ tests ``notrun``), or
+    no marker at all but a start time of epoch 0 (the test was never started).
+    """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
         status = "fail"
-    elif "skip" in tags:
+    elif (tags & {"skip", "skipped"}
+          or testcase.get("result") in ("skipped", "suppressed")
+          or testcase.get("status") == "notrun"
+          # local time of epoch 0 is in 1969 west of UTC, in 1970 elsewhere
+          or testcase.get("timestamp", "").startswith(("1969-", "1970-"))):
         status = "skip"
     else:
         status = "pass"
@@ -312,9 +324,9 @@ def collect_tests(tests_root):
     result is reported instead of treated as a clean run.
     """
     root = Path(tests_root)
-    results, seen = [], set()
+    results = {}  # (suite, name) -> record, in first-seen order
     if not root.is_dir():
-        return results
+        return []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         if _dirpath_has_symlink(root, dirpath):
             # A symlinked component anywhere under the results root means every
@@ -341,11 +353,10 @@ def collect_tests(tests_root):
                 name = testcase.get("name") or ""
                 record = _classify_testcase(suite, name, testcase)
                 key = (record["suite"], record["name"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append(record)
-    return results
+                # First record wins, except that a pass must not hide a skip.
+                if key not in results or (results[key]["status"], record["status"]) == ("pass", "skip"):
+                    results[key] = record
+    return list(results.values())
 
 
 def _looks_like_result_xml(name):
@@ -430,6 +441,25 @@ def expected_grader_tests_missing(tests, pairs):
                 seen.add(key)
                 missing.append(key)
     return missing[:5]
+
+
+def skipped_grader_tests(tests, pairs, required):
+    """Skipped results that belong to the grader, as ``suite.name``.
+
+    A result belongs to the grader when it matches a declared (suite, name) pair
+    or its suite is required. DISABLED_ names are the grader author's own choice
+    (the candidate cannot rename a grader test without it going missing).
+    """
+    declared, required = set(pairs), set(required)
+    skipped = []
+    for record in tests:
+        suite, name = record["suite"], record["name"]
+        short = suite.split(".")[-1]
+        if record["status"] != "skip" or short.startswith("DISABLED_") or name.startswith("DISABLED_"):
+            continue
+        if {(suite, name), (short, name)} & declared or {suite, short} & required:
+            skipped.append(suite + "." + name)
+    return skipped[:5]
 
 
 def evaluate(exit_code, tests, output):
@@ -560,6 +590,7 @@ def _write_record(args, start, end, decision, result=None, expected_grader_tests
         "skip": sum(1 for test in tests if test["status"] == "skip"),
     }
     record = _base_record(args, start, end)
+    record["grading_version"] = GRADING_VERSION
     record["status"] = decision["status"]
     record["phase"] = decision["phase"]
     record["note"] = decision.get("note", "")
@@ -638,8 +669,8 @@ def main(argv=None):
             decision = dict(status="infra_error", phase="infra",
                             note="container timed out before the package built")
 
-    # A grader suite with zero cases means the candidate's edits skipped it, so the
-    # result cannot be scored. This only applies once the build actually ran tests
+    # A grader suite with zero cases, or a grader test that was skipped, means the
+    # checks were not run, so the result cannot be scored. This only applies once the build actually ran tests
     # (it cannot be asserted while the container is still running after a timeout).
     required_suites = list(args.require_suite)
     grader_missing = []
@@ -647,8 +678,10 @@ def main(argv=None):
         build_succeeded = bool(result["tests"]) or ("Finished <<< " + args.package in result["stdout"])
         if build_succeeded:
             grader_missing = expected_grader_tests_missing(result["tests"], expected_pairs)
-            missing = missing_required_suites(result["tests"], required_suites)
-            # Required-suite gaps are reported first; both are invalid_submission.
+            executed = [test for test in result["tests"] if test["status"] != "skip"]
+            missing = missing_required_suites(executed, required_suites)
+            grader_skipped = skipped_grader_tests(result["tests"], expected_pairs, required_suites)
+            # Required-suite gaps are reported first; all three are invalid_submission.
             if missing:
                 decision = dict(
                     status="invalid_submission",
@@ -660,6 +693,12 @@ def main(argv=None):
                     status="invalid_submission",
                     phase="test",
                     note="grader tests did not run: " + ", ".join(grader_missing),
+                )
+            elif grader_skipped:
+                decision = dict(
+                    status="invalid_submission",
+                    phase="test",
+                    note="grader tests were skipped: " + ", ".join(grader_skipped),
                 )
 
     record = _write_record(

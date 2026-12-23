@@ -135,38 +135,35 @@ class AggregationTests(CollectCase):
                          dict(status="pass", phase="test", note="build ok and all tests passed"))
 
 
-class SkippedTagCharacterizationTests(CollectCase):
-    """Pins today's handling of gtest's skip output; it is not an endorsement.
+class GtestSkipFormTests(CollectCase):
+    """gtest's real skip output is a skip, never a pass (see Issue for the history).
 
     gtest 1.11+ writes a ``<skipped/>`` child for GTEST_SKIP(), while 1.10.x
     (ROS 2 Humble's gtest_vendor) only sets ``result="skipped"`` on the
-    testcase. bench.verify treats just the tag ``skip`` as a skip, so both real
-    forms are classified as a pass. Whether to follow the real gtest format is
-    an open owner decision; these tests exist so that a change to it is
-    deliberate and visible.
+    testcase. These replace the characterization tests that pinned both as pass.
     """
 
-    def test_characterization_skipped_tag_is_classified_pass(self):
+    def test_skipped_tag_is_classified_skip(self):
         for marker in ("<skipped/>", '<skipped message="synthetic"/>'):
             with self.subTest(marker=marker):
-                self.assertEqual(self.classify(marker), "pass")
+                self.assertEqual(self.classify(marker), "skip")
 
-    def test_characterization_skipped_tag_counts_as_a_passed_test(self):
+    def test_skipped_tag_alone_does_not_pass_the_run(self):
         tests = self.collect(xml_testcase("only", "<skipped/>"))
-        self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
+        self.assertEqual(tests, [dict(suite="S", name="only", status="skip")])
         self.assertEqual(verify.evaluate(0, tests, ""),
-                         dict(status="pass", phase="test", note="build ok and all tests passed"))
+                         dict(status="task_fail", phase="test", note="tests ran but none passed"))
 
-    def test_characterization_skipped_tag_never_hides_a_failure(self):
+    def test_skipped_tag_never_hides_a_failure(self):
         for children in (("<skipped/>", FAILURE), (FAILURE, "<skipped/>")):
             with self.subTest(children=children):
                 self.assertEqual(self.classify(*children), "fail")
 
-    def test_characterization_result_skipped_attribute_is_classified_pass(self):
+    def test_result_skipped_attribute_is_classified_skip(self):
         tests = self.collect('<testcase classname="S" name="only" status="run" result="skipped"/>')
-        self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
+        self.assertEqual(tests, [dict(suite="S", name="only", status="skip")])
 
-    def test_characterization_result_skipped_attribute_never_hides_a_failure(self):
+    def test_result_skipped_attribute_never_hides_a_failure(self):
         tests = self.collect(
             '<testcase classname="S" name="only" status="run" result="skipped">' + FAILURE + "</testcase>")
         self.assertEqual(tests, [dict(suite="S", name="only", status="fail")])

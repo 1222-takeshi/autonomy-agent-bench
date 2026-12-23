@@ -94,6 +94,7 @@ agent 定義の例:
 - 隔離実行では、実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.argv` と `agent.launcher_argv` では資格情報パスと URL 検証で拒否された `--endpoint` の値を伏せる。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
 - 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 採点の要約と `verify.json` の hash。
+- `grading_version`: 合否を決めた規則の版。採点した run は `verify.json` の値（無ければ 1）、採点していない run は runner 側の現行の版。
 - 時刻、Python の版。
 
 run ディレクトリで `sha256sum -c run.json.sha256` を実行すると、マニフェストを照合できる。argv にローカルのパスが含まれる場合があるため、`run.json` は非公開で保管する。
@@ -106,7 +107,7 @@ run ディレクトリで `sha256sum -c run.json.sha256` を実行すると、�
 python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--format md|json] [--out FILE]
 ```
 
-`run.json` をケース・agent 名・クライアント名と版・実応答モデルで集計し、表にする。実行設定ごとに一意の agent 名を指定する。
+`run.json` をケース・agent 名・クライアント名と版・実応答モデル・採点規則の版（`grading_version`。無い記録は版 1）で集計し、表にする。版が違う結果は同じ行にしない。実行設定ごとに一意の agent 名を指定する。
 
 - 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
 - キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 主比較表では欠損を `-` とし、`agent.sandbox.response_model` の不一致・未記録や条件差を注記する。[AGENTS.md](../AGENTS.md#benchmark-invariants) の固定分母と平均時間の定義に従う。

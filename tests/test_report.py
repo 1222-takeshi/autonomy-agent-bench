@@ -15,10 +15,10 @@ SECRET_ENV = "s3cr3t-env-value-xyz"  # public-check: allow token
 HOST_PATH = "/home/someuser/private/workdir"  # public-check: allow home-path
 NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.md)."
 HEADER = (
-    "| case | agent | client | model | runs | pass | task_fail | invalid | infra | incomplete "
+    "| case | agent | client | model | grading | runs | pass | task_fail | invalid | infra | incomplete "
     "| pass rate | median min | median out tokens | median in tokens | median cache read tokens | median tools "
     "| response model |\n"
-    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
+    "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n"
 )
 
 
@@ -211,6 +211,23 @@ class SummarizeTests(ReportTestCase):
         self.assertEqual([line.split("|")[-2].strip() for line in data_lines],
                          ["-", "served-a", "served-b"])
 
+    def test_grading_versions_have_separate_rows(self):
+        # A record without the field, or with a value that is not a version, is version 1.
+        for index, (status, value) in enumerate((
+                ("pass", None), ("pass", True), ("pass", "2"), ("task_fail", 1),
+                ("invalid_submission", 2), ("infra_error", 2))):
+            run_id = f"r{index}"
+            record = make_record("A", run_id, "alpha", status, 60)
+            if value is not None:
+                record["grading_version"] = value
+            self.put("A", run_id, record)
+
+        rows = self.rows()
+        self.assertEqual([(row["grading_version"], row["runs"], row["pass"], row["scored"]) for row in rows],
+                         [(1, 4, 3, 4), (2, 2, 0, 1)])
+        data_lines = report.to_markdown(rows).splitlines()[2:4]
+        self.assertEqual([line.split("|")[5].strip() for line in data_lines], ["1", "2"])
+
     def test_null_usage_and_bad_fields_are_ignored_and_minutes_rounded(self):
         self.build_fixture()
         row = self.row("B", "beta|x")
@@ -297,7 +314,8 @@ def table_row(**overrides):
            "task_fail": 1, "invalid_submission": 0, "infra_error": 1, "incomplete": 0,
            "scored": 3, "pass_rate": 2 / 3, "median_minutes": 11.5,
            "median_output_tokens": 12000, "median_input_tokens": 6000,
-           "median_cache_read_input_tokens": 42, "median_tool_calls": 20}
+           "median_cache_read_input_tokens": 42, "median_tool_calls": 20,
+           "grading_version": 2}
     row.update(overrides)
     return row
 
@@ -313,8 +331,8 @@ class MarkdownTests(unittest.TestCase):
         ]
         expected = (
             HEADER
-            + "| A | alpha | codex 0.174.0 | m1 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 42 | 20 | - |\n"
-            + "| B | beta\\|x | - | - | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - | - | - |\n"
+            + "| A | alpha | codex 0.174.0 | m1 | 2 | 4 | 2 | 1 | 0 | 1 | 0 | 2/3 (67%) | 11.5 | 12000 | 6000 | 42 | 20 | - |\n"
+            + "| B | beta\\|x | - | - | 2 | 1 | 0 | 0 | 0 | 1 | 0 | - | - | - | - | - | - | - |\n"
             + "\n" + NOTES + "\n"
         )
         self.assertEqual(report.to_markdown(rows), expected)

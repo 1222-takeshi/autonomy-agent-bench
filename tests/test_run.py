@@ -24,7 +24,8 @@ SECRET_VALUE = "s3cr3t-value-xyz"
 RUN_KEYS = (
     "schema_version run_id case_id rerun_of reason status status_reason catalog_sha256 bundle_sha256 "
     "grader_tests_sha256 image package limits agent agent_result usage usage_note budget_exceeded "
-    "changes violations graded verify verify_note verify_cmd start_utc end_utc duration_seconds python"
+    "changes violations graded verify verify_note verify_cmd start_utc end_utc duration_seconds python "
+    "grading_version"
 ).split()
 
 AGENT_SCRIPT = r'''
@@ -119,8 +120,10 @@ if mode == "invalid":
     sys.exit(0)
 fixed = "FIXED" in open(os.path.join(a.workspace, "src/pkg/src/a.cpp")).read()
 status = "infra_error" if mode == "infra" else "pass" if fixed else "task_fail"
-json.dump({"status": status, "phase": "test", "counts": {"tests": 1, "failures": 0 if fixed else 1}, "note": "fake"},
-          open(a.out, "w"))
+record = {"status": status, "phase": "test", "counts": {"tests": 1, "failures": 0 if fixed else 1}, "note": "fake"}
+if mode == "versioned":
+    record["grading_version"] = 7
+json.dump(record, open(a.out, "w"))
 '''
 
 
@@ -675,6 +678,19 @@ class CliOutcomes(RunnerCase):
         self.assertEqual(record["status"], "invalid_submission")
         self.assertIn("src/pkg/src/link.cpp", record["violations"])
         self.assertFalse(self.verify_called())
+
+    def test_manifest_takes_the_grading_version_from_the_verify_record(self):
+        for index, (verify_mode, version) in enumerate((("versioned", 7), (None, 1), ("invalid", verify.GRADING_VERSION))):
+            with self.subTest(verify_mode):
+                (self.scripts / "verify_mode").write_text(verify_mode or "")
+                self.cli("fixer", run_id=f"v{index}")
+                record = json.loads((self.runs / "ALG-001" / f"v{index}" / "run.json").read_text())
+                self.assertEqual(record["grading_version"], version)
+
+    def test_ungraded_run_records_the_current_grading_version(self):
+        self.cli("overbudget")
+        record = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual((record["graded"], record["grading_version"]), (False, verify.GRADING_VERSION))
 
     def test_over_budget_is_task_fail_without_grading(self):
         self.assertEqual(self.cli("overbudget"), 1)
