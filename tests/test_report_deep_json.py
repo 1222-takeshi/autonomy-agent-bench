@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from bench.report import load_runs
+
 ROOT = Path(__file__).resolve().parents[1]
 DEEP = {"array": "[" * 100000 + "]" * 100000, "object": '{"a":' * 100000 + "1" + "}" * 100000}
 UNREADABLE = {
@@ -46,6 +48,12 @@ class UnreadableRunTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         return result.stdout
 
+    def markdown_row(self, case, agent):
+        header, _, *lines = self.report("md").splitlines()
+        cells = lambda line: [cell.strip() for cell in line.split("|")]
+        line = next(x for x in lines if x.startswith(f"| {case} | {agent} |"))
+        return dict(zip(cells(header), cells(line)))
+
     def test_one_unreadable_record_is_incomplete_and_the_rest_are_reported(self):
         for text in DEEP.values():
             with self.assertRaises(RecursionError):
@@ -57,7 +65,10 @@ class UnreadableRunTests(unittest.TestCase):
                         for r in json.loads(self.report("json"))}
                 self.assertEqual(rows, {("A", "?"): (1, 0, 0, 1), ("A", "alpha"): (2, 1, 1, 0),
                                         ("B", "alpha"): (1, 1, 0, 0)})
-                self.assertIn("| A | alpha | - | - | 2 | 1 | 1 |", self.report("md"))
+                row = self.markdown_row("A", "alpha")  # 列の追加に依存しないよう見出し名で読む
+                self.assertEqual((row["runs"], row["pass"], row["task_fail"]), ("2", "1", "1"))
+                notes = [r["note"] for r in load_runs(self.runs) if not r["complete"]]
+                self.assertEqual(notes, ["run.json could not be parsed"])
 
     def test_output_matches_that_of_a_syntactically_broken_record(self):
         self.put("A", "r3", b"{")
