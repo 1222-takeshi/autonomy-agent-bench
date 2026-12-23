@@ -82,6 +82,6 @@
   ],
   "file_sha256": {
     "starter/test_smoke.py": "4f5f5f852ccc3fe583152f053447ebd11c5c62754313d3b19c2c1243877eed22",
-    "generator/generate.py": "fdde3b2ed2e590593dd90d67c38674dd1d1f0c8201d5d8efade9a1339a3a987c"
+    "generator/generate.py": "801f8ec22f3d245be559cde13b4af832dee60cc8c73f89f6bc0cd8275c101d79"
   }
 }

@@ -81,19 +81,20 @@ def make_edge(name: str, seed: int = 0) -> dict:
         return _edge_scenario(name, seed, 10, 12,
                               [3.0, 3.0, round(-math.pi + 0.05, 6)],
                               [3.0, 3.0, round(math.pi - 0.05, 6)])
-    if name == "blocked_goal":
+    # The next three yield a path if the named footprint check is skipped.
+    if name == "blocked_goal":  # goal footprint collides; nearby poses are free
         grid = [[0] * 12 for _ in range(10)]
-        grid[int(3.0 / CELL_SIZE)][int(3.0 / CELL_SIZE)] = 1
-        return _edge_scenario(name, seed, 10, 12, [1.0, 1.0, 0.0],
+        grid[6][7] = 1
+        return _edge_scenario(name, seed, 10, 12, [2.18, 3.0, 0.0],
                               [3.0, 3.0, 0.0], grid=grid)
-    if name == "start_collision":
+    if name == "start_collision":  # start is within tolerance but collides
         grid = [[0] * 12 for _ in range(10)]
-        grid[int(1.0 / CELL_SIZE)][int(1.0 / CELL_SIZE)] = 1
-        return _edge_scenario(name, seed, 10, 12, [1.0, 1.0, 0.0],
-                              [4.0, 3.0, 0.0], grid=grid)
-    if name == "outside_bounds":  # goal footprint protrudes past the grid
-        return _edge_scenario(name, seed, 8, 10, [1.0, 1.0, 0.0],
-                              [4.8, 3.0, 0.0])
+        grid[6][2] = 1
+        return _edge_scenario(name, seed, 10, 12, [2.0, 3.0, 0.0],
+                              [2.33, 3.0, 0.0], grid=grid)
+    if name == "outside_bounds":  # goal footprint protrudes; nearby poses fit
+        return _edge_scenario(name, seed, 8, 10, [3.68, 3.0, 0.0],
+                              [4.3, 3.0, 0.0])
     if name == "no_route":
         grid = [[0] * 20 for _ in range(14)]
         for r in range(14):

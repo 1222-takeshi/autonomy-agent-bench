@@ -44,6 +44,7 @@ always allowed). Let `s = d * step_m` and curvature `k = tan(delta) / wheelbase_
   `x' = x + (sin(theta + k*s) - sin(theta)) / k`,
   `y' = y + (cos(theta) - cos(theta + k*s)) / k`,
   and the returned heading is wrapped to `[-pi, pi)`.
+  Headings are compared modulo `2*pi`.
 
 Intermediate poses at signed arc length `u` between `0` and `s` use the same
 formulae with `u` in place of `s` (straight segment when `delta == 0`).
@@ -70,7 +71,11 @@ A pose satisfies the goal if its Euclidean distance to `goal` position is at mos
 Return `None` when the start or goal footprint collides or lies partly outside
 the grid, when no goal-satisfying pose is found within `max_expansions`
 expansions, or when the open set empties. One expansion is one pose popped from
-the open set and expanded into child primitives; the start pose is not counted.
+the open set and expanded into child primitives, including the start pose, so
+with `max_expansions` 0 the result is `None` unless the start satisfies the goal.
+The goal may be tested when a child is generated or when it is popped, so results
+at exact budget boundaries may differ; grading relies only on a zero budget and
+on the budgets of the generated scenes.
 If the start pose already satisfies the goal, return `[start]` immediately
 without expansions. Otherwise return a list of poses `[[x, y, theta], ...]` whose
 first pose is `start`, whose consecutive poses are single motion primitives, and
