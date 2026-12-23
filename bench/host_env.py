@@ -1,5 +1,6 @@
 """独立した Linux ホスト向けのキャッシュ移送・イメージ構築。"""
 import argparse
+import contextlib
 import copy
 import json
 import os
@@ -56,11 +57,12 @@ def no_links(path):
     return checked
 
 
-def tree_files(path):
+def tree_entries(path):
+    """path 配下を (entry, mode) で返す。読取りエラーは黙って飛ばさず送出する。"""
     path = no_links(path)
     if not path.is_dir():
         raise ValueError("directory is missing")
-    files = []
+    entries = []
 
     def onerror(error):
         raise error
@@ -71,9 +73,18 @@ def tree_files(path):
             mode = entry.lstat().st_mode
             if stat.S_ISLNK(mode) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
                 raise ValueError("directory contains a symlink or special file")
-            if stat.S_ISREG(mode):
-                files.append(entry)
-    return sorted(files)
+            entries.append((entry, mode))
+    return sorted(entries)
+
+
+def tree_files(path):
+    return [entry for entry, mode in tree_entries(path) if stat.S_ISREG(mode)]
+
+
+def read_fully(path):
+    with open(path, "rb") as stream:
+        while stream.read(65536):
+            pass
 
 
 def check_cache(doc, cache_dir, identifiers=None):
@@ -88,12 +99,90 @@ def check_cache(doc, cache_dir, identifiers=None):
         except (OSError, ValueError):
             errors.append("bundle unavailable or symlinked")
         try:
-            if not tree_files(Path(cache_dir) / "private" / identifier / "hidden_tests"):
+            files = tree_files(Path(cache_dir) / "private" / identifier / "hidden_tests")
+            if not files:
                 errors.append("hidden_tests has no regular files")
+            for path in files:
+                read_fully(path)  # 読み切れないファイルは export にも採点にも使えない
         except (OSError, ValueError):
             errors.append("hidden_tests unavailable or unsafe")
         results.append({"case": identifier, "ok": not errors, "errors": errors})
     return results
+
+
+def write_tar(source, entries, output):
+    with output.open("xb") as stream:
+        os.chmod(output, 0o600)
+        with tarfile.open(fileobj=stream, mode="w") as archive:
+            for entry in entries:
+                info = archive.gettarinfo(str(source / entry), arcname=entry.as_posix())
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mode = 0o700 if info.isdir() else 0o600
+                if info.isfile():
+                    with (source / entry).open("rb") as content:
+                        archive.addfile(info, content)
+                else:
+                    archive.addfile(info)
+
+
+def write_tree(source, entries, root):
+    for entry in entries:
+        output = root / entry
+        if (source / entry).is_dir():
+            output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        else:
+            output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with output.open("xb") as stream, (source / entry).open("rb") as content:
+                os.chmod(output, 0o600)
+                shutil.copyfileobj(content, stream)
+
+
+def export_tar(source, entries, target):
+    # 同じ filesystem の一時出力に書き終えてから公開する。失敗時は一時出力だけが消える。
+    with tempfile.TemporaryDirectory(prefix=".export-", dir=target.parent) as staging:
+        partial = Path(staging) / "cache.tar"
+        write_tar(source, entries, partial)
+        target.open("xb").close()  # 名前を排他的に確保し、他者の tar は上書きしない
+        try:
+            os.replace(partial, target)
+        except BaseException:
+            target.unlink()
+            raise
+
+
+def export_directory(source, entries, target):
+    try:
+        target.mkdir(mode=0o700, parents=True)
+        created = True
+    except FileExistsError:
+        if not target.is_dir():
+            raise  # 検査後に作られたファイルは権限も変えない
+        created = False
+    try:
+        target.chmod(0o700)
+        # 一時出力は dest の中に置く。dest が mount point でも同じ filesystem になる。
+        with tempfile.TemporaryDirectory(prefix=".export-", dir=target) as name:
+            staging = Path(name)
+            write_tree(source, entries, staging)
+            if [path.name for path in target.iterdir()] != [staging.name]:
+                raise ValueError("destination must be empty")
+            tops = ("bundles", "private")
+            try:
+                # check-cache は両方を要求するので、片方だけの状態は合格しない。
+                for top in tops:
+                    os.rename(staging / top, target / top)
+            except BaseException:
+                # staging から無くなったものが移動済み。rename 直後の割り込みも戻せる。
+                for top in tops:
+                    if not (staging / top).exists():
+                        os.rename(target / top, staging / top)
+                raise
+    except BaseException:
+        if created:
+            with contextlib.suppress(OSError):
+                target.rmdir()
+        raise
 
 
 def export_cache(doc, cache_dir, identifiers=None, *, dest=None, tar=None):
@@ -116,34 +205,12 @@ def export_cache(doc, cache_dir, identifiers=None, *, dest=None, tar=None):
         entries.append(Path("bundles") / f"{identifier}-v1.tar")
         hidden = Path("private") / identifier / "hidden_tests"
         entries.extend([Path("private"), hidden.parent, hidden])
-        entries.extend(sorted(path.relative_to(source) for path in (source / hidden).rglob("*")))
+        entries.extend(path.relative_to(source) for path, _ in tree_entries(source / hidden))
     entries = list(dict.fromkeys(entries))
     if tar is not None:
-        with target.open("xb") as stream:
-            os.chmod(target, 0o600)
-            with tarfile.open(fileobj=stream, mode="w") as archive:
-                for entry in entries:
-                    info = archive.gettarinfo(str(source / entry), arcname=entry.as_posix())
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.mode = 0o700 if info.isdir() else 0o600
-                    if info.isfile():
-                        with (source / entry).open("rb") as content:
-                            archive.addfile(info, content)
-                    else:
-                        archive.addfile(info)
+        export_tar(source, entries, target)
     else:
-        target.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target.chmod(0o700)
-        for entry in entries:
-            output = target / entry
-            if (source / entry).is_dir():
-                output.mkdir(mode=0o700, parents=True, exist_ok=True)
-            else:
-                output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                with output.open("xb") as stream, (source / entry).open("rb") as content:
-                    os.chmod(output, 0o600)
-                    shutil.copyfileobj(content, stream)
+        export_directory(source, entries, target)
 
 
 def image_repository(ref):
