@@ -17,7 +17,9 @@ FAILED_TEXT = b"private upstream detail"
 
 
 def sse(*events):
-    return b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in events)
+    """Frame each event as SSE data; ``bytes`` are passed through undecoded."""
+    return b"".join(b"data: " + (event if isinstance(event, bytes) else json.dumps(event).encode())
+                    + b"\n\n" for event in events)
 
 
 def read_logs(prefix, lines, returncode=0):
@@ -102,9 +104,23 @@ class TruncatedStreamTest(unittest.TestCase):
                 ("duplicate start", (self.START, self.START, self.delta()),
                  "messages metrics partial 0 missing 1 15 claude-served\n"),
                 ("prefilled content", (prefilled, self.delta()), unread),
-                ("delta before start", (self.delta(), self.START, self.delta()), unread)):
+                ("delta before start", (self.delta(), self.START, self.delta()), unread),
+                ("block before start",
+                 ({"type": "content_block_start", "content_block": {"type": "text"}},
+                  self.START, self.delta()), unread)):
             with self.subTest(name):
                 self.assertEqual(stream(egress._MessagesMetrics, *events, self.STOP), (line, False))
+
+    def test_error_after_final_usage_is_partial(self):
+        events = (self.START, self.delta(), {"type": "error"})
+        self.assertEqual(stream(egress._MessagesMetrics, *events),
+                         ("messages metrics partial 0 missing 9 15 claude-served\n", False))
+
+    def test_unreadable_data_frame_is_partial(self):
+        for frame in (b"{broken", b"[]"):
+            with self.subTest(frame=frame):
+                self.assertEqual(self.messages(frame, self.delta()),
+                                 ("messages metrics partial 0 missing 1 15 claude-served\n", False))
 
     def test_json_message_without_output_tokens_is_partial(self):
         with mock.patch.object(egress, "_write_log") as log:
@@ -118,9 +134,11 @@ class TruncatedStreamTest(unittest.TestCase):
     def test_responses_tool_without_call_id_is_unavailable(self):
         completed = {"type": "response.completed", "response": {
             "usage": {"input_tokens": 20, "output_tokens": 5}}}
-        tool = {"type": "response.output_item.done", "item": {"type": "function_call"}}
-        self.assertEqual(stream(egress._ResponsesMetrics, tool, completed),
-                         ("responses metrics unavailable 0\n", False))
+        for call_id in ({}, {"call_id": ""}):
+            tool = {"type": "response.output_item.done", "item": {"type": "function_call", **call_id}}
+            with self.subTest(call_id=call_id):
+                self.assertEqual(stream(egress._ResponsesMetrics, tool, completed),
+                                 ("responses metrics unavailable 0\n", False))
 
     def test_response_incomplete_is_partial_even_with_usage(self):
         usage = {"input_tokens": 20, "output_tokens": 5}
@@ -167,8 +185,7 @@ class UpstreamFailureTest(unittest.TestCase):
                 self.assertTrue(client.sendall.call_args.args[0].startswith(
                     b"HTTP/1.1 " + expected + b" Upstream error\r\n"))
                 reply.read1.assert_not_called()
-                self.assertNotIn(mock.call("responses metrics 0 missing 5 20 served-model\n"),
-                                 log.call_args_list)
+                self.assertNotIn("served-model", str(log.call_args_list))
 
     def test_failure_named_only_by_the_sse_event_line_is_replaced(self):
         for name in (b"error", b"response.failed"):
@@ -209,10 +226,11 @@ class RunnerEvidenceTest(RunnerCase):
             self.cli(agent=agent)
         return self.record()
 
-    def test_negative_usage_counts_are_missing_budget_metrics(self):
-        for counts in ({"output_tokens": -1}, {"tool_calls": -1}):
+    def test_negative_or_bool_usage_counts_are_missing_budget_metrics(self):
+        for index, counts in enumerate(({"output_tokens": -1}, {"tool_calls": -1},
+                                        {"output_tokens": True}, {"tool_calls": False})):
             with self.subTest(counts=counts):
-                self.runs = self.tmp / next(iter(counts))
+                self.runs = self.tmp / str(index)
                 record = self.run_with_evidence(**counts)
                 self.assertEqual((record["status"], record["status_reason"], record["graded"]),
                                  ("infra_error", "budget_metrics_missing", False))
