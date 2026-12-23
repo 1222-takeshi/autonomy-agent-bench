@@ -18,6 +18,7 @@ NOT_RUN_SHAPES = {
     "gtest-1.10 runtime skip": ('status="run" result="skipped"', ""),
     "gtest-1.11 runtime skip": ('status="run" result="skipped"', '<skipped message="synthetic"/>'),
     "gtest disabled": ('status="notrun" result="suppressed"', ""),
+    "result only (suppressed)": ('result="suppressed"', ""),
     "status only (no result attribute)": ('status="notrun"', ""),
     "pytest skip": ("", '<skipped type="pytest.skip" message="synthetic"/>'),
     "pytest xfail": ("", '<skipped type="pytest.xfail" message="synthetic"/>'),
@@ -79,6 +80,13 @@ class NotRunClassificationTests(unittest.TestCase):
     def test_completed_testcase_with_a_real_start_time_is_pass(self):
         real = case("S", "t", RAN + ' time="0" timestamp="2026-12-22T20:40:56.000"')
         self.assertEqual(self.collect(real)[0]["status"], "pass")
+
+    def test_duplicate_keeps_the_worst_status_in_either_order(self):
+        ran, skip, fail = case("S", "t"), skipped("S", "t"), failed("S", "t")
+        for first, second, status in ((ran, skip, "skip"), (ran, fail, "fail"), (skip, fail, "fail")):
+            for order in ((first, second), (second, first)):
+                with self.subTest(status=status, first=order[0]):
+                    self.assertEqual(self.collect(*order), [dict(suite="S", name="t", status=status)])
 
     def test_skip_text_outside_the_markers_is_pass(self):
         noise = '<system-out>skipped</system-out><properties><property name="result" value="skipped"/></properties>'
