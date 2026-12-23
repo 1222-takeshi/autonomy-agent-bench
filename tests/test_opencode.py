@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import fnmatch
 import json
@@ -333,6 +334,11 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(evidence["sandbox_cleanup_verified"])
         self.assertEqual(evidence["response_model"], "model")
         self.assertIn("sandbox/bench/opencode.py", evidence["files_sha256"])
+        dockerfile = "cases/env/agent-opencode/Dockerfile"
+        content = (Path(sandbox.__file__).resolve().parents[1] / dockerfile).read_bytes()
+        self.assertEqual((self.usage.parent / "sandbox" / dockerfile).read_bytes(), content)
+        self.assertEqual(evidence["files_sha256"]["sandbox/" + dockerfile],
+                         hashlib.sha256(content).hexdigest())
         self.assertIn("--chat-model", evidence["egress_argv"])
         self.assertIn("--request-limit", evidence["egress_argv"])
         self.assertNotIn(str(self.key), json.dumps(evidence))
