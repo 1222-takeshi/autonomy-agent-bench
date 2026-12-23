@@ -1,6 +1,7 @@
 """Pins the launcher's rejection branches for credentials, upstreams, images and versions.
 
-Each test fails when its guard is removed from the source. ``docker`` is a fake,
+Each rejection fails the test when its guard is removed from the source; accepted
+cases are the controls. ``docker`` is a fake,
 every credential is a synthetic value in a temporary directory, and nothing
 listens on or connects to a socket.
 """
@@ -60,6 +61,8 @@ class CodexCredentialPlacementTest(TempCase):
         link = self.root / "alias"
         link.symlink_to(self.workspace, target_is_directory=True)
         self.assert_rejected(outside, link / "key")
+        with self.subTest("workspace given through a symlink"):
+            self.assert_rejected(outside, self.key("workspace/key"), workspace=link)
         with self.subTest("OAuth directory inside the workspace"):
             self.assert_rejected(outside, self.key("workspace/oauth/access-token"), "oauth")
         with self.subTest("OAuth directory is the workspace"):
@@ -76,6 +79,10 @@ class CodexCredentialPlacementTest(TempCase):
                 ("home/.codex/access-token", "oauth")):
             with self.subTest(relative=relative):
                 self.assert_rejected("authentication caches", self.key(relative), client_auth)
+        link = self.root / "innocent"
+        link.symlink_to(self.root / ".codex", target_is_directory=True)
+        with self.subTest("cache reached through a symlinked parent"):
+            self.assert_rejected("authentication caches", link / "key")
 
     def test_oauth_directory_must_be_private(self):
         for index, mode in enumerate((0o755, 0o750, 0o500)):
@@ -92,7 +99,7 @@ class CodexCredentialPlacementTest(TempCase):
         link = self.root / "credentials/link"
         link.symlink_to(target)
         for path in (link, Path("credentials/key"), self.key("with,comma/key")):
-            with self.subTest(path=path.name):
+            with self.subTest(path=str(path)):
                 self.assert_rejected("dedicated key file", path)
 
 
@@ -156,7 +163,8 @@ class UpstreamPinTest(TempCase):
 class IsolationAndVersionTest(unittest.TestCase):
     def test_only_an_isolated_bridge_network_is_accepted(self):
         for internal, driver, expected in ((True, "bridge", True), (False, "bridge", False),
-                                           (None, "bridge", False), (True, "host", False)):
+                                           (None, "bridge", False), (True, "host", False),
+                                           (True, "macvlan", False)):
             with self.subTest(internal=internal, driver=driver):
                 out = json.dumps([{"Internal": internal, "Driver": driver, "IPAM": {"Config": [{}]}}])
                 docker = Mock(return_value=SimpleNamespace(returncode=0, stdout=out))
@@ -171,8 +179,15 @@ class IsolationAndVersionTest(unittest.TestCase):
                                          ("opencode", "opencode v%s", sandbox.opencode.VERSION)):
             with self.subTest(client=client):
                 self.assertEqual(self.version(client, template % pinned)[0], pinned)
-                with self.assertRaisesRegex(sandbox.UsageError, "client version"):
-                    self.version(client, template % "9.9.9")
+                major, minor, patch_number = map(int, pinned.split("."))
+                for other in ((major, minor, patch_number - 1), (major, minor, patch_number + 1),
+                              (major, minor - 1, patch_number), (major, minor + 1, patch_number),
+                              (major + 1, minor, patch_number)):
+                    if min(other) < 0:
+                        continue
+                    with self.subTest(client=client, other=other), \
+                            self.assertRaisesRegex(sandbox.UsageError, "client version"):
+                        self.version(client, template % ".".join(map(str, other)))
 
     def test_version_probe_container_clears_every_proxy_variable(self):
         argv = self.version("codex", "codex-cli " + codex.VERSION)[1]
@@ -181,6 +196,8 @@ class IsolationAndVersionTest(unittest.TestCase):
             for alias in (name, name.lower()):
                 with self.subTest(alias=alias):
                     self.assertIn(alias + "=", passed)
+                    # docker run の option は image より前に置かないと効かない。
+                    self.assertLess(argv.index(alias + "="), argv.index("image"))
 
     def test_codex_web_search_is_disabled(self):
         argv = codex.command("model", "http://egress:18888/v1", "xhigh")
@@ -188,7 +205,9 @@ class IsolationAndVersionTest(unittest.TestCase):
 
     def test_codex_image_verifies_the_download_before_unpacking_it(self):
         text = (ROOT / "cases/env/agent-codex/Dockerfile").read_text(encoding="utf-8")
-        steps = [step.strip() for step in text.replace("\\\n", " ").split("&&")]
+        # Docker は RUN の継続行に挟んだコメント行を捨てるので、先に除いてから連結する。
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        steps = [step.strip() for step in code.replace("\\\n", " ").split("&&")]
         verify = 'echo "${checksum}  /tmp/codex.tar.gz" | sha256sum -c -'
         self.assertIn(verify, steps)
         unpack = next(index for index, step in enumerate(steps) if step.startswith("tar -x"))
