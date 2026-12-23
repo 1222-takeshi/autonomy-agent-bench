@@ -6,9 +6,12 @@ order of a testcase's child elements: a failure/error always wins over a skip,
 and a skip only applies when nothing failed.
 """
 import itertools
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bench.verify as verify
 
@@ -135,41 +138,106 @@ class AggregationTests(CollectCase):
                          dict(status="pass", phase="test", note="build ok and all tests passed"))
 
 
-class SkippedTagCharacterizationTests(CollectCase):
-    """Pins today's handling of gtest's skip output; it is not an endorsement.
+class NotExecutedFormTests(CollectCase):
+    """Real output shapes of gtest 1.10 / 1.11+ and pytest for tests that did not run."""
 
-    gtest 1.11+ writes a ``<skipped/>`` child for GTEST_SKIP(), while 1.10.x
-    (ROS 2 Humble's gtest_vendor) only sets ``result="skipped"`` on the
-    testcase. bench.verify treats just the tag ``skip`` as a skip, so both real
-    forms are classified as a pass. Whether to follow the real gtest format is
-    an open owner decision; these tests exist so that a change to it is
-    deliberate and visible.
-    """
+    FORMS = {
+        "gtest 1.10 GTEST_SKIP": ('status="run" result="skipped"', ""),
+        "gtest 1.11+ GTEST_SKIP": ('status="run" result="skipped"', '<skipped message="synthetic"/>'),
+        "gtest DISABLED_": ('status="notrun" result="suppressed"', ""),
+        "pytest skip": ("", '<skipped type="pytest.skip" message="synthetic"/>'),
+        "pytest xfail": ("", '<skipped type="pytest.xfail" message=""/>'),
+        "status notrun only": ('status="notrun"', ""),
+    }
 
-    def test_characterization_skipped_tag_is_classified_pass(self):
-        for marker in ("<skipped/>", '<skipped message="synthetic"/>'):
-            with self.subTest(marker=marker):
-                self.assertEqual(self.classify(marker), "pass")
+    def case(self, attributes, child):
+        return f'<testcase classname="S" name="only" {attributes}>{child}</testcase>'
 
-    def test_characterization_skipped_tag_counts_as_a_passed_test(self):
-        tests = self.collect(xml_testcase("only", "<skipped/>"))
-        self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
-        self.assertEqual(verify.evaluate(0, tests, ""),
-                         dict(status="pass", phase="test", note="build ok and all tests passed"))
+    def test_every_form_is_skip(self):
+        for label, form in self.FORMS.items():
+            with self.subTest(label):
+                self.assertEqual(self.collect(self.case(*form)), [dict(suite="S", name="only", status="skip")])
 
-    def test_characterization_skipped_tag_never_hides_a_failure(self):
-        for children in (("<skipped/>", FAILURE), (FAILURE, "<skipped/>")):
-            with self.subTest(children=children):
-                self.assertEqual(self.classify(*children), "fail")
+    def test_failure_or_error_beats_every_form(self):
+        for label, (attributes, child) in self.FORMS.items():
+            for marker in (FAILURE, ERROR):
+                with self.subTest(label, marker=marker):
+                    self.assertEqual(self.collect(self.case(attributes, child + marker))[0]["status"], "fail")
 
-    def test_characterization_result_skipped_attribute_is_classified_pass(self):
-        tests = self.collect('<testcase classname="S" name="only" status="run" result="skipped"/>')
-        self.assertEqual(tests, [dict(suite="S", name="only", status="pass")])
+    def test_completed_gtest_case_is_pass(self):
+        tests = self.collect(self.case('status="run" result="completed"', ""))
+        self.assertEqual(tests[0]["status"], "pass")
 
-    def test_characterization_result_skipped_attribute_never_hides_a_failure(self):
-        tests = self.collect(
-            '<testcase classname="S" name="only" status="run" result="skipped">' + FAILURE + "</testcase>")
-        self.assertEqual(tests, [dict(suite="S", name="only", status="fail")])
+
+class SkippedGraderTests(CollectCase):
+    """End to end through main(): a required grader test that did not run is not a pass."""
+
+    GRADER = "TEST(Grader, checks)\nTEST(Grader, DISABLED_off)\nTEST(DISABLED_Old, x)\n"
+    RAN = ("Grader", "checks", "")
+    SKIPPED = ("Grader", "checks", 'result="skipped"')
+    OFF = [("Grader", "DISABLED_off", 'status="notrun"'), ("DISABLED_Old", "x", 'status="notrun"')]
+    OTHER_SKIP = ("Own", "later", 'result="skipped"')
+
+    def run_main(self, cases, *, grader=True, require=(), failure=False):
+        workspace, grader_dir = self.tmp / "ws", self.tmp / "grader"
+        (workspace / "src").mkdir(parents=True, exist_ok=True)
+        grader_dir.mkdir(exist_ok=True)
+        (grader_dir / "g.cpp").write_text(self.GRADER)
+        (workspace / "src" / "package.xml").write_text("<package><name>p</name></package>")
+        xml = suite_xml(*(f'<testcase classname="{s}" name="{n}" {a}>{FAILURE if failure and n == "later" else ""}'
+                          "</testcase>" for s, n, a in cases))
+
+        def container(argv, timeout):
+            mount = argv[argv.index("--mount") + 1]
+            results = Path(mount.split("source=")[1].split(",")[0]) / "build" / "p" / "test_results"
+            results.mkdir(parents=True)
+            (results / "r.xml").write_text(xml)
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        argv = ["--image", "i", "--workspace", str(workspace), "--package", "p", "--out", str(self.tmp / "v.json")]
+        argv += ["--tests", str(grader_dir)] if grader else []
+        for suite in require:
+            argv += ["--require-suite", suite]
+        with mock.patch.object(verify, "run_in_docker", container):
+            code = verify.main(argv)
+        return code, json.loads((self.tmp / "v.json").read_text())
+
+    def assert_decision(self, result, code, status):
+        self.assertEqual((result[0], result[1]["status"]), (code, status), result[1]["note"])
+
+    def test_skipped_declared_test_is_invalid_submission(self):
+        result = self.run_main([self.SKIPPED, *self.OFF, ("Own", "ok", "")])
+        self.assert_decision(result, 1, "invalid_submission")
+        self.assertEqual(result[1]["note"], "required grader tests were skipped: Grader.checks")
+
+    def test_skipped_declared_test_wins_over_a_failure(self):
+        result = self.run_main([self.SKIPPED, *self.OFF, self.OTHER_SKIP[:2] + ("",)], failure=True)
+        self.assert_decision(result, 1, "invalid_submission")
+
+    def test_namespaced_suite_is_matched_by_its_last_component(self):
+        result = self.run_main([("ns.Grader", "checks", 'result="skipped"'), *self.OFF, ("Own", "ok", "")])
+        self.assert_decision(result, 1, "invalid_submission")
+
+    def test_required_suite_with_a_skip_beside_a_pass_is_invalid_submission(self):
+        cases = [("Req", "a", ""), ("Req", "b", 'result="skipped"')]
+        result = self.run_main(cases, grader=False, require=["Req"])
+        self.assert_decision(result, 1, "invalid_submission")
+        self.assertEqual(result[1]["note"], "required grader tests were skipped: Req")
+
+    def test_required_suite_with_only_disabled_cases_is_invalid_submission(self):
+        cases = [("Req", "DISABLED_a", 'status="notrun"'), ("Own", "ok", "")]
+        self.assert_decision(self.run_main(cases, grader=False, require=["Req"]), 1, "invalid_submission")
+
+    def test_author_disabled_declarations_and_other_skips_still_pass(self):
+        cases = [self.RAN, *self.OFF, self.OTHER_SKIP,
+                 ("Prefix/DISABLED_Suite", "p/0", 'status="notrun"')]
+        result = self.run_main(cases, require=["Grader"])
+        self.assert_decision(result, 0, "pass")
+        self.assertEqual(result[1]["counts"], {"total": 5, "pass": 1, "fail": 0, "skip": 4})
+
+    def test_record_carries_the_scoring_version(self):
+        result = self.run_main([self.RAN, *self.OFF])
+        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 2))
 
 
 class DuplicateTestcaseTests(CollectCase):
