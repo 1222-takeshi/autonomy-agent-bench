@@ -23,6 +23,9 @@ from pathlib import Path
 from bench.workspace import IGNORED_ANY, IGNORED_TOP
 
 SCHEMA_VERSION = 1
+# Grading rules, recorded in verify.json; records without it used version 1,
+# which counted most skipped/disabled gtest and pytest cases as passed.
+SCORING_VERSION = 2
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -291,11 +294,18 @@ def run_in_docker(argv, timeout):
 
 
 def _classify_testcase(suite, name, testcase):
-    """failure/error beat skip regardless of child order; skip applies only if nothing failed."""
+    """failure/error beat skip regardless of child order; skip applies only if nothing failed.
+
+    A case that did not run is a skip: a ``<skip>``/``<skipped>`` child (pytest
+    skip/xfail, gtest 1.11+), ``result="skipped"`` (all gtest 1.10 writes) or
+    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``).
+    """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
         status = "fail"
-    elif "skip" in tags:
+    elif (tags & {"skip", "skipped"}
+          or testcase.get("result") in ("skipped", "suppressed")
+          or testcase.get("status") == "notrun"):
         status = "skip"
     else:
         status = "pass"
@@ -432,6 +442,31 @@ def expected_grader_tests_missing(tests, pairs):
     return missing[:5]
 
 
+def _is_disabled(suite, name):
+    """True for gtest ``DISABLED_`` suites/cases, including parameterized ones."""
+    return any(part.startswith("DISABLED_") for part in re.split(r"[./]", suite + "/" + name))
+
+
+def skipped_grader_tests(tests, pairs, required):
+    """Declared grader pairs and required suites that were skipped.
+
+    ``DISABLED_`` cases were switched off by the test author and are tolerated,
+    but a required suite in which no case ran at all is still reported.
+    """
+    skips = [record for record in tests
+             if record["status"] == "skip" and not _is_disabled(record["suite"], record["name"])]
+    skipped = [
+        suite + "." + name for suite, name in pairs
+        if any(record["name"] == name and suite in (record["suite"], record["suite"].split(".")[-1])
+               for record in skips)
+    ]
+    for wanted in filter(None, required):
+        ran = [record for record in tests if record["status"] != "skip"]
+        if wanted not in _present_suites(ran) or wanted in _present_suites(skips):
+            skipped.append(wanted)
+    return list(dict.fromkeys(skipped))[:5]
+
+
 def evaluate(exit_code, tests, output):
     """Map a container run to a status/phase/note decision."""
     failed = [test for test in tests if test["status"] == "fail"]
@@ -503,6 +538,7 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
 def _base_record(args, start, end):
     record = dict()
     record["schema_version"] = SCHEMA_VERSION
+    record["scoring_version"] = SCORING_VERSION
     record["workspace_sha256"] = sha256_tree(args.workspace)
     record["tests_sha256"] = sha256_tree(args.tests) if args.tests is not None else None
     record["start_utc"] = start.isoformat()
@@ -638,7 +674,7 @@ def main(argv=None):
             decision = dict(status="infra_error", phase="infra",
                             note="container timed out before the package built")
 
-    # A grader suite with zero cases means the candidate's edits skipped it, so the
+    # A grader test that is absent or skipped means the candidate's edits skipped it, so the
     # result cannot be scored. This only applies once the build actually ran tests
     # (it cannot be asserted while the container is still running after a timeout).
     required_suites = list(args.require_suite)
@@ -648,7 +684,8 @@ def main(argv=None):
         if build_succeeded:
             grader_missing = expected_grader_tests_missing(result["tests"], expected_pairs)
             missing = missing_required_suites(result["tests"], required_suites)
-            # Required-suite gaps are reported first; both are invalid_submission.
+            skipped = skipped_grader_tests(result["tests"], expected_pairs, required_suites)
+            # Required-suite gaps are reported first; all are invalid_submission.
             if missing:
                 decision = dict(
                     status="invalid_submission",
@@ -660,6 +697,12 @@ def main(argv=None):
                     status="invalid_submission",
                     phase="test",
                     note="grader tests did not run: " + ", ".join(grader_missing),
+                )
+            elif skipped:
+                decision = dict(
+                    status="invalid_submission",
+                    phase="test",
+                    note="required grader tests were skipped: " + ", ".join(skipped),
                 )
 
     record = _write_record(
