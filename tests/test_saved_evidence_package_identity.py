@@ -128,6 +128,35 @@ class SavedEvidencePackageIdentityTest(unittest.TestCase):
                          "run_status": grade, "grading_status": grade},
                     )
 
+    def test_package_hold_precedes_case_and_count_checks(self) -> None:
+        cases = (("synthetic.Suite", "runs"),)
+        passed = [{"suite": "synthetic.Suite", "name": "runs", "status": "pass"}]
+        counts = {"total": 1, "pass": 1, "fail": 0, "skip": 0}
+        # 各行の reason は package が一致する場合の結果。不一致なら package が先になる。
+        scenarios: tuple[tuple[str, dict[str, object], bool], ...] = (
+            ("missing_test_results", {}, True),
+            (None, {"phase": "test", "tests": passed}, True),
+            ("test_counts_mismatch", {"phase": "test", "tests": passed, "counts": {**counts, "pass": 0}}, True),
+            ("manifest_counts_mismatch", {"counts": counts}, False),
+        )
+        for reason, verify_fields, require in scenarios:
+            for package in (PACKAGE, OTHER_PACKAGE):
+                with self.subTest(reason=reason, verify_package=package):
+                    run_dir, digests = self.write_pair(PACKAGE, package, verify_fields=verify_fields)
+                    if reason == "manifest_counts_mismatch":
+                        record = json.loads((run_dir / "run.json").read_bytes())
+                        record["verify"]["counts"] = {**counts, "pass": 0}
+                        raw_run = json.dumps(record).encode("utf-8")
+                        (run_dir / "run.json").write_bytes(raw_run)
+                        digests["expected_run_sha256"] = hashlib.sha256(raw_run).hexdigest()
+                    result = read_saved_evidence(run_dir, required_cases=cases if require else None, **digests)
+                    if package == OTHER_PACKAGE:
+                        self.assertEqual(result, {"status": "held", "reason": "package_mismatch"})
+                    elif reason is None:
+                        self.assertEqual(result, {"status": "verified", **RUN_IDENTITY})
+                    else:
+                        self.assertEqual(result, {"status": "held", "reason": reason})
+
     def test_previous_hold_reasons_take_precedence(self) -> None:
         run_dir, digests = self.write_pair(PACKAGE, OTHER_PACKAGE)
         mismatched_digests: tuple[tuple[ExpectedDigests, str], ...] = (
