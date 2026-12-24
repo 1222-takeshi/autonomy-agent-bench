@@ -138,6 +138,11 @@ class AggregationTests(CollectCase):
                          dict(status="pass", phase="test", note="build ok and all tests passed"))
 
 
+def never_started(timestamp):
+    """gtest writes a case it never started as completed, with an epoch 0 start time."""
+    return f'status="run" result="completed" time="0" timestamp="{timestamp}"'
+
+
 class NotExecutedFormTests(CollectCase):
     """Real output shapes of gtest 1.10 / 1.11+ and pytest for tests that did not run."""
 
@@ -148,6 +153,10 @@ class NotExecutedFormTests(CollectCase):
         "pytest skip": ("", '<skipped type="pytest.skip" message="synthetic"/>'),
         "pytest xfail": ("", '<skipped type="pytest.xfail" message=""/>'),
         "status notrun only": ('status="notrun"', ""),
+        # gtest prints local time, so epoch 0 falls in 1969 west of UTC.
+        "never started, UTC": (never_started("1970-01-01T00:00:00"), ""),
+        "never started, east of UTC": (never_started("1970-01-01T09:00:00"), ""),
+        "never started, west of UTC": (never_started("1969-12-31T16:00:00"), ""),
     }
 
     def case(self, attributes, child):
@@ -165,8 +174,10 @@ class NotExecutedFormTests(CollectCase):
                     self.assertEqual(self.collect(self.case(attributes, child + marker))[0]["status"], "fail")
 
     def test_completed_gtest_case_is_pass(self):
-        tests = self.collect(self.case('status="run" result="completed"', ""))
-        self.assertEqual(tests[0]["status"], "pass")
+        for attributes in ("", ' time="0" timestamp="2026-01-01T00:00:00"', ' timestamp=""'):
+            with self.subTest(attributes):
+                tests = self.collect(self.case('status="run" result="completed"' + attributes, ""))
+                self.assertEqual(tests[0]["status"], "pass")
 
 
 class SkippedGraderTests(CollectCase):
@@ -235,9 +246,21 @@ class SkippedGraderTests(CollectCase):
         self.assert_decision(result, 0, "pass")
         self.assertEqual(result[1]["counts"], {"total": 5, "pass": 1, "fail": 0, "skip": 4})
 
+    def test_never_started_declared_test_is_invalid_submission(self):
+        unstarted = ("Grader", "checks", never_started("1970-01-01T09:00:00"))
+        result = self.run_main([unstarted, *self.OFF, ("Own", "ok", "")])
+        self.assert_decision(result, 1, "invalid_submission")
+        self.assertEqual(result[1]["note"], "required grader tests were skipped: Grader.checks")
+
+    def test_a_run_in_which_nothing_started_is_not_a_pass(self):
+        unstarted = ("Own", "ok", never_started("1970-01-01T00:00:00"))
+        result = self.run_main([unstarted], grader=False)
+        self.assert_decision(result, 1, "task_fail")
+        self.assertEqual(result[1]["note"], "tests ran but none passed")
+
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
-        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 2))
+        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 3))
 
 
 class DuplicateTestcaseTests(CollectCase):

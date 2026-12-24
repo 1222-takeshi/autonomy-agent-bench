@@ -51,14 +51,16 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 
 JSON は `schema_version: 1` を持ち、以下を含みます。
 
-- `scoring_version`: 採点規則の版。現在は `2`。このフィールドがない記録は版 1 で、
-  gtest / pytest の skip・無効化の多くを合格に数えています。過去の記録は書き換えず、
-  版の異なる結果は区別して扱います。
+- `scoring_version`: 採点規則の版。現在は `3`。このフィールドがない記録は版 1 で、
+  gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
+  テストを合格に数えています。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。failure / error がなく実行されなかったテスト
   （`<skip>` / `<skipped>` 子要素、`result="skipped"` / `result="suppressed"`、
-  `status="notrun"`）は `skip`
+  `status="notrun"`、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年））は
+  `skip`。gtest は global set-up の `GTEST_SKIP()` などで開始しなかったテストを
+  `result="completed"` と書くため、開始時刻で判定します。
 - `counts`: `total` / `pass` / `fail` / `skip`
 - `image`, `package`
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）

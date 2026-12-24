@@ -24,8 +24,9 @@ from bench.workspace import IGNORED_ANY, IGNORED_TOP
 
 SCHEMA_VERSION = 1
 # Grading rules, recorded in verify.json; records without it used version 1,
-# which counted most skipped/disabled gtest and pytest cases as passed.
-SCORING_VERSION = 2
+# which counted most skipped/disabled gtest and pytest cases as passed. Version 2
+# still passed gtest cases that never started.
+SCORING_VERSION = 3
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -297,15 +298,19 @@ def _classify_testcase(suite, name, testcase):
     """failure/error beat skip regardless of child order; skip applies only if nothing failed.
 
     A case that did not run is a skip: a ``<skip>``/``<skipped>`` child (pytest
-    skip/xfail, gtest 1.11+), ``result="skipped"`` (all gtest 1.10 writes) or
-    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``).
+    skip/xfail, gtest 1.11+), ``result="skipped"`` (all gtest 1.10 writes),
+    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``) or an
+    epoch 0 start time: gtest writes a case it never started (e.g. global set-up
+    called ``GTEST_SKIP``) as ``result="completed"``.
     """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
         status = "fail"
     elif (tags & {"skip", "skipped"}
           or testcase.get("result") in ("skipped", "suppressed")
-          or testcase.get("status") == "notrun"):
+          or testcase.get("status") == "notrun"
+          # epoch 0 in local time: 1969 west of UTC, 1970 elsewhere
+          or testcase.get("timestamp", "").startswith(("1969-", "1970-"))):
         status = "skip"
     else:
         status = "pass"
