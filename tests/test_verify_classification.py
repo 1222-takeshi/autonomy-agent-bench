@@ -195,8 +195,9 @@ class SkippedGraderTests(CollectCase):
         grader_dir.mkdir(exist_ok=True)
         (grader_dir / "g.cpp").write_text(self.GRADER)
         (workspace / "src" / "package.xml").write_text("<package><name>p</name></package>")
-        xml = suite_xml(*(f'<testcase classname="{s}" name="{n}" {a}>{FAILURE if failure and n == "later" else ""}'
-                          "</testcase>" for s, n, a in cases))
+        # A case may carry child elements after its attributes, e.g. (suite, name, "", FAILURE).
+        xml = suite_xml(*(f'<testcase classname="{s}" name="{n}" {a}>{"".join(children)}'
+                          f'{FAILURE if failure and n == "later" else ""}</testcase>' for s, n, a, *children in cases))
 
         def container(argv, timeout):
             mount = argv[argv.index("--mount") + 1]
@@ -258,13 +259,57 @@ class SkippedGraderTests(CollectCase):
         self.assert_decision(result, 1, "task_fail")
         self.assertEqual(result[1]["note"], "tests ran but none passed")
 
+    def test_a_same_named_pass_does_not_hide_a_skipped_grader_test(self):
+        for cases in ([self.RAN, self.SKIPPED], [self.SKIPPED, self.RAN]):
+            with self.subTest(first=cases[0][2]):
+                result = self.run_main([*cases, *self.OFF])
+                self.assert_decision(result, 1, "invalid_submission")
+                self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 0, "skip": 3})
+
+    def test_a_failure_outranks_a_skip_of_the_same_grader_test(self):
+        failed = (*self.RAN, FAILURE)
+        for cases in ([failed, self.SKIPPED], [self.SKIPPED, failed]):
+            with self.subTest(first=cases[0][2]):
+                result = self.run_main([*cases, *self.OFF])
+                self.assert_decision(result, 1, "task_fail")
+                self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 1, "skip": 2})
+
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
-        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 3))
+        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 4))
 
 
 class DuplicateTestcaseTests(CollectCase):
-    """collect_tests keeps the first record per (suite, name); that record must be order independent."""
+    """collect_tests keeps one record per (suite, name): fail over skip over pass, in any order."""
+
+    CHILDREN = {"pass": (), "skip": (SKIP,), "fail": (FAILURE,)}
+    WINNERS = (("pass", "skip", "skip"), ("pass", "fail", "fail"), ("skip", "fail", "fail"))
+
+    def merged(self, *statuses, across_files=False):
+        """Collect one duplicate per status from a fresh directory, in the given read order."""
+        root = Path(tempfile.mkdtemp(dir=self.tmp))
+        cases = [xml_testcase("dup", *self.CHILDREN[status]) for status in statuses]
+        files = [suite_xml(case) for case in cases] if across_files else [suite_xml(*cases)]
+        for index, content in enumerate(files):
+            (root / f"{index}.xml").write_text(content)
+        listing = [(str(root), [], [f"{index}.xml" for index in range(len(files))])]
+        with mock.patch.object(verify.os, "walk", return_value=listing):
+            return verify.collect_tests(root)
+
+    def test_the_worst_duplicate_wins_in_either_order(self):
+        for first, second, winner in self.WINNERS:
+            for order in ((first, second), (second, first)):
+                for across_files in (False, True):
+                    with self.subTest(order=order, across_files=across_files):
+                        self.assertEqual(self.merged(*order, across_files=across_files),
+                                         [dict(suite="S", name="dup", status=winner)])
+
+    def test_a_later_pass_does_not_replace_the_worst_of_three(self):
+        self.assertEqual(self.merged("skip", "fail", "pass"), [dict(suite="S", name="dup", status="fail")])
+
+    def test_merging_keeps_first_seen_order(self):
+        tests = self.collect(xml_testcase("a"), xml_testcase("b"), xml_testcase("a", SKIP))
+        self.assertEqual([(test["name"], test["status"]) for test in tests], [("a", "skip"), ("b", "pass")])
 
     def test_first_duplicate_with_skip_then_failure_is_recorded_as_fail(self):
         tests = self.collect(xml_testcase("dup", SKIP, FAILURE), xml_testcase("dup"))

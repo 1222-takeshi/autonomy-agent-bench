@@ -25,8 +25,11 @@ from bench.workspace import IGNORED_ANY, IGNORED_TOP
 SCHEMA_VERSION = 1
 # Grading rules, recorded in verify.json; records without it used version 1,
 # which counted most skipped/disabled gtest and pytest cases as passed. Version 2
-# still passed gtest cases that never started.
-SCORING_VERSION = 3
+# still passed gtest cases that never started; versions up to 3 kept only the first
+# of several results for one test, so a pass could hide a skip or a failure.
+SCORING_VERSION = 4
+# Which result stands when one test is reported more than once: the higher rank.
+STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -324,12 +327,14 @@ def collect_tests(tests_root):
     a symlinked file: a link under the results root is skipped outright so the
     container cannot smuggle host-side results in. Malformed result XML is
     raised as an infra error rather than dropped, so a forged or undelivered
-    result is reported instead of treated as a clean run.
+    result is reported instead of treated as a clean run. One record is kept per
+    (suite, name); duplicates merge as fail over skip over pass, so the outcome
+    does not depend on the order in which the files are listed.
     """
     root = Path(tests_root)
-    results, seen = [], set()
+    results = {}  # (suite, name) -> record, in first-seen order
     if not root.is_dir():
-        return results
+        return []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         if _dirpath_has_symlink(root, dirpath):
             # A symlinked component anywhere under the results root means every
@@ -356,11 +361,9 @@ def collect_tests(tests_root):
                 name = testcase.get("name") or ""
                 record = _classify_testcase(suite, name, testcase)
                 key = (record["suite"], record["name"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append(record)
-    return results
+                if key not in results or STATUS_RANK[record["status"]] > STATUS_RANK[results[key]["status"]]:
+                    results[key] = record
+    return list(results.values())
 
 
 def _looks_like_result_xml(name):
