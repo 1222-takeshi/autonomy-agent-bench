@@ -195,8 +195,9 @@ class SkippedGraderTests(CollectCase):
         grader_dir.mkdir(exist_ok=True)
         (grader_dir / "g.cpp").write_text(self.GRADER)
         (workspace / "src" / "package.xml").write_text("<package><name>p</name></package>")
-        xml = suite_xml(*(f'<testcase classname="{s}" name="{n}" {a}>{FAILURE if failure and n == "later" else ""}'
-                          "</testcase>" for s, n, a in cases))
+        # A case may carry child elements after its attributes, e.g. (suite, name, "", FAILURE).
+        xml = suite_xml(*(f'<testcase classname="{s}" name="{n}" {a}>{"".join(children)}'
+                          f'{FAILURE if failure and n == "later" else ""}</testcase>' for s, n, a, *children in cases))
 
         def container(argv, timeout):
             mount = argv[argv.index("--mount") + 1]
@@ -266,14 +267,12 @@ class SkippedGraderTests(CollectCase):
                 self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 0, "skip": 3})
 
     def test_a_failure_outranks_a_skip_of_the_same_grader_test(self):
-        failed = ("Grader", "later", "")
-        skipped = ("Grader", "later", 'result="skipped"')
-        for cases in ([failed, skipped], [skipped, failed]):
+        failed = (*self.RAN, FAILURE)
+        for cases in ([failed, self.SKIPPED], [self.SKIPPED, failed]):
             with self.subTest(first=cases[0][2]):
-                # run_main puts a <failure> into every case named "later".
-                result = self.run_main([self.RAN, *cases, *self.OFF], failure=True)
+                result = self.run_main([*cases, *self.OFF])
                 self.assert_decision(result, 1, "task_fail")
-                self.assertEqual(result[1]["counts"]["fail"], 1)
+                self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 1, "skip": 2})
 
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
