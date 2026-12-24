@@ -36,7 +36,7 @@ class SavedEvidencePackageIdentityTest(unittest.TestCase):
     def write_pair(
         self, run_package: object, verify_package: object, *, grade: str = "pass",
         run_fields: dict[str, object] | None = None,
-        verify_fields: dict[str, object] | None = None,
+        verify_fields: dict[str, object] | None = None, grader_identity: bool = True,
     ) -> tuple[Path, ExpectedDigests]:
         run_dir = Path(tempfile.mkdtemp(dir=self.root))
         grading: dict[str, object] = {
@@ -46,6 +46,8 @@ class SavedEvidencePackageIdentityTest(unittest.TestCase):
             "image": RUN_IDENTITY["image"],
             **(verify_fields or {}),
         }
+        if not grader_identity:
+            del grading["tests_sha256"], grading["image"]
         if verify_package is not MISSING:
             grading["package"] = verify_package
         raw_verify = (json.dumps(grading) + "\r\n").encode("utf-8")
@@ -92,6 +94,18 @@ class SavedEvidencePackageIdentityTest(unittest.TestCase):
                 self.assertEqual((result.returncode, json.loads(result.stdout), result.stderr),
                                  (1, expected, ""))
 
+    def test_package_hold_does_not_depend_on_grade_or_grader_identity(self) -> None:
+        for grade in ("pass", "task_fail", "infra_error", "invalid_submission"):
+            for grader_identity in (True, False):
+                for verify_package, reason in ((OTHER_PACKAGE, "package_mismatch"), ("", "invalid_package_identity")):
+                    with self.subTest(grade=grade, grader_identity=grader_identity, reason=reason):
+                        run_dir, digests = self.write_pair(
+                            PACKAGE, verify_package, grade=grade, grader_identity=grader_identity,
+                        )
+                        self.assertEqual(
+                            read_saved_evidence(run_dir, **digests), {"status": "held", "reason": reason},
+                        )
+
     def test_invalid_package_on_either_side_is_held(self) -> None:
         invalid_values: tuple[object, ...] = ("", " \t\r\n", "\u3000", None, False, 123, [], {})
         expected = {"status": "held", "reason": "invalid_package_identity"}
@@ -133,7 +147,7 @@ class SavedEvidencePackageIdentityTest(unittest.TestCase):
         passed = [{"suite": "synthetic.Suite", "name": "runs", "status": "pass"}]
         counts = {"total": 1, "pass": 1, "fail": 0, "skip": 0}
         # 各行の reason は package が一致する場合の結果。不一致なら package が先になる。
-        scenarios: tuple[tuple[str, dict[str, object], bool], ...] = (
+        scenarios: tuple[tuple[str | None, dict[str, object], bool], ...] = (
             ("missing_test_results", {}, True),
             (None, {"phase": "test", "tests": passed}, True),
             ("test_counts_mismatch", {"phase": "test", "tests": passed, "counts": {**counts, "pass": 0}}, True),
