@@ -27,7 +27,8 @@ SCHEMA_VERSION = 1
 # which counted most skipped/disabled gtest and pytest cases as passed. Version 2
 # still passed gtest cases that never started; versions up to 3 kept only the first
 # of several results for one test, so a pass could hide a skip or a failure.
-SCORING_VERSION = 4
+# Version 4 still passed the testcases of a --gtest_list_tests listing.
+SCORING_VERSION = 5
 # Which result stands when one test is reported more than once: the higher rank.
 STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}
 
@@ -302,9 +303,11 @@ def _classify_testcase(suite, name, testcase):
 
     A case that did not run is a skip: a ``<skip>``/``<skipped>`` child (pytest
     skip/xfail, gtest 1.11+), ``result="skipped"`` (all gtest 1.10 writes),
-    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``) or an
-    epoch 0 start time: gtest writes a case it never started (e.g. global set-up
-    called ``GTEST_SKIP``) as ``result="completed"``.
+    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``), an
+    epoch 0 start time (gtest writes a case it never started, e.g. global set-up
+    called ``GTEST_SKIP``, as ``result="completed"``) or a ``file`` without a
+    ``time``, which is how ``--gtest_list_tests`` only lists a case. A missing
+    ``status`` or ``timestamp`` proves nothing: pytest and ament lint omit both.
     """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
@@ -312,6 +315,8 @@ def _classify_testcase(suite, name, testcase):
     elif (tags & {"skip", "skipped"}
           or testcase.get("result") in ("skipped", "suppressed")
           or testcase.get("status") == "notrun"
+          # listed, not run
+          or ("file" in testcase.attrib and "time" not in testcase.attrib)
           # epoch 0 in local time: 1969 west of UTC, 1970 elsewhere
           or testcase.get("timestamp", "").startswith(("1969-", "1970-"))):
         status = "skip"

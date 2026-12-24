@@ -51,18 +51,21 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 
 JSON は `schema_version: 1` を持ち、以下を含みます。
 
-- `scoring_version`: 採点規則の版。現在は `4`。このフィールドがない記録は版 1 で、
+- `scoring_version`: 採点規則の版。現在は `5`。このフィールドがない記録は版 1 で、
   gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
   テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
-  採ります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
+  採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の
   列挙順によらず `fail` > `skip` > `pass` の順で 1 件にまとめます。failure / error がなく実行されなかったテスト
   （`<skip>` / `<skipped>` 子要素、`result="skipped"` / `result="suppressed"`、
-  `status="notrun"`、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年））は
-  `skip`。gtest は global set-up の `GTEST_SKIP()` などで開始しなかったテストを
-  `result="completed"` と書くため、開始時刻で判定します。
+  `status="notrun"`、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年）、
+  `file` があって `time` がない）は `skip`。gtest は global set-up の `GTEST_SKIP()`
+  などで開始しなかったテストを `result="completed"` と書くため、開始時刻で判定します。
+  `--gtest_list_tests` が一覧にしただけのテストは `file` / `line` だけを持ちます。
+  pytest や ament の lint は実行したテストにも `status` / `timestamp` を書かないので、
+  この 2 つがないことだけでは `skip` にしません。
 - `counts`: `total` / `pass` / `fail` / `skip`
 - `image`, `package`
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）
