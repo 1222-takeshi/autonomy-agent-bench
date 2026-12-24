@@ -53,7 +53,8 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
 
 - `scoring_version`: 採点規則の版。現在は `4`。このフィールドがない記録は版 1 で、
   gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
-  テストを合格に数え、版 3 は同じテストの結果が複数あると最初の 1 件だけを採ります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
+  テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
+  採ります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の

@@ -25,8 +25,8 @@ from bench.workspace import IGNORED_ANY, IGNORED_TOP
 SCHEMA_VERSION = 1
 # Grading rules, recorded in verify.json; records without it used version 1,
 # which counted most skipped/disabled gtest and pytest cases as passed. Version 2
-# still passed gtest cases that never started; version 3 kept only the first of
-# several results for one test, so a pass could hide a skip or a failure.
+# still passed gtest cases that never started; versions up to 3 kept only the first
+# of several results for one test, so a pass could hide a skip or a failure.
 SCORING_VERSION = 4
 # Which result stands when one test is reported more than once: the higher rank.
 STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}

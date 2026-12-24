@@ -265,6 +265,16 @@ class SkippedGraderTests(CollectCase):
                 self.assert_decision(result, 1, "invalid_submission")
                 self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 0, "skip": 3})
 
+    def test_a_failure_outranks_a_skip_of_the_same_grader_test(self):
+        failed = ("Grader", "later", "")
+        skipped = ("Grader", "later", 'result="skipped"')
+        for cases in ([failed, skipped], [skipped, failed]):
+            with self.subTest(first=cases[0][2]):
+                # run_main puts a <failure> into every case named "later".
+                result = self.run_main([self.RAN, *cases, *self.OFF], failure=True)
+                self.assert_decision(result, 1, "task_fail")
+                self.assertEqual(result[1]["counts"]["fail"], 1)
+
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
         self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 4))
