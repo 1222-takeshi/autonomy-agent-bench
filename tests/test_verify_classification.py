@@ -153,6 +153,7 @@ class NotExecutedFormTests(CollectCase):
         "pytest skip": ("", '<skipped type="pytest.skip" message="synthetic"/>'),
         "pytest xfail": ("", '<skipped type="pytest.xfail" message=""/>'),
         "status notrun only": ('status="notrun"', ""),
+        "gtest --gtest_list_tests": ('file="t.cpp" line="2"', ""),
         # gtest prints local time, so epoch 0 falls in 1969 west of UTC.
         "never started, UTC": (never_started("1970-01-01T00:00:00"), ""),
         "never started, east of UTC": (never_started("1970-01-01T09:00:00"), ""),
@@ -180,6 +181,34 @@ class NotExecutedFormTests(CollectCase):
                 self.assertEqual(tests[0]["status"], "pass")
 
 
+# What --gtest_list_tests --gtest_output=xml writes (gtest 1.10.0 and 1.11.0):
+# no status, result, time, timestamp or classname.
+LISTING = """<testsuites tests="3" name="AllTests">
+  <testsuite name="Grader" tests="1"><testcase name="checks" file="g.cpp" line="1" /></testsuite>
+  <testsuite name="Ty/0" tests="1"><testcase name="t" type_param="int" file="g.cpp" line="2" /></testsuite>
+  <testsuite name="N/P" tests="1"><testcase name="v/0" value_param="1" file="g.cpp" line="3" /></testsuite>
+</testsuites>"""
+
+
+class ExecutedFormRegressionTests(CollectCase):
+    """Shapes written for tests that did run stay pass."""
+
+    FORMS = {
+        "gtest run": 'status="run" result="completed" time="0" timestamp="2026-01-01T00:00:00"',
+        "gtest run with file and line": 'file="t.cpp" line="2" status="run" result="completed" '
+                                        'time="0" timestamp="2026-01-01T00:00:00.000"',
+        "pytest xunit1": 'file="test_t.py" line="2" time="0.001"',
+        "pytest xunit2": 'time="0.001"',
+        "ament lint": "",
+    }
+
+    def test_every_form_is_pass(self):
+        for label, attributes in self.FORMS.items():
+            with self.subTest(label):
+                self.assertEqual(self.collect(f'<testcase classname="S" name="only" {attributes}/>'),
+                                 [dict(suite="S", name="only", status="pass")])
+
+
 class SkippedGraderTests(CollectCase):
     """End to end through main(): a required grader test that did not run is not a pass."""
 
@@ -189,7 +218,7 @@ class SkippedGraderTests(CollectCase):
     OFF = [("Grader", "DISABLED_off", 'status="notrun"'), ("DISABLED_Old", "x", 'status="notrun"')]
     OTHER_SKIP = ("Own", "later", 'result="skipped"')
 
-    def run_main(self, cases, *, grader=True, require=(), failure=False):
+    def run_main(self, cases, *, grader=True, require=(), failure=False, raw=None):
         workspace, grader_dir = self.tmp / "ws", self.tmp / "grader"
         (workspace / "src").mkdir(parents=True, exist_ok=True)
         grader_dir.mkdir(exist_ok=True)
@@ -203,7 +232,7 @@ class SkippedGraderTests(CollectCase):
             mount = argv[argv.index("--mount") + 1]
             results = Path(mount.split("source=")[1].split(",")[0]) / "build" / "p" / "test_results"
             results.mkdir(parents=True)
-            (results / "r.xml").write_text(xml)
+            (results / "r.xml").write_text(raw or xml)
             return subprocess.CompletedProcess(argv, 0, b"", b"")
 
         argv = ["--image", "i", "--workspace", str(workspace), "--package", "p", "--out", str(self.tmp / "v.json")]
@@ -259,6 +288,12 @@ class SkippedGraderTests(CollectCase):
         self.assert_decision(result, 1, "task_fail")
         self.assertEqual(result[1]["note"], "tests ran but none passed")
 
+    def test_a_test_listing_alone_is_not_a_pass(self):
+        result = self.run_main([], grader=False, raw=LISTING)
+        self.assert_decision(result, 1, "task_fail")
+        self.assertEqual(result[1]["note"], "tests ran but none passed")
+        self.assertEqual(result[1]["counts"], {"total": 3, "pass": 0, "fail": 0, "skip": 3})
+
     def test_a_same_named_pass_does_not_hide_a_skipped_grader_test(self):
         for cases in ([self.RAN, self.SKIPPED], [self.SKIPPED, self.RAN]):
             with self.subTest(first=cases[0][2]):
@@ -276,7 +311,7 @@ class SkippedGraderTests(CollectCase):
 
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
-        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 4))
+        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 5))
 
 
 class DuplicateTestcaseTests(CollectCase):
@@ -306,6 +341,14 @@ class DuplicateTestcaseTests(CollectCase):
 
     def test_a_later_pass_does_not_replace_the_worst_of_three(self):
         self.assertEqual(self.merged("skip", "fail", "pass"), [dict(suite="S", name="dup", status="fail")])
+
+    def test_the_same_name_in_two_suites_is_not_a_duplicate(self):
+        passed = '<testcase classname="A" name="x"/>'
+        skipped = f'<testcase classname="B" name="x">{SKIP}</testcase>'
+        expected = [dict(suite="A", name="x", status="pass"), dict(suite="B", name="x", status="skip")]
+        for cases, records in (((passed, skipped), expected), ((skipped, passed), expected[::-1])):
+            with self.subTest(first=records[0]["suite"]):
+                self.assertEqual(self.collect(*cases), records)
 
     def test_merging_keeps_first_seen_order(self):
         tests = self.collect(xml_testcase("a"), xml_testcase("b"), xml_testcase("a", SKIP))
