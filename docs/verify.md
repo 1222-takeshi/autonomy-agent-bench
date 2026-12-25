@@ -49,11 +49,23 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 
 ## 結果のフィールドと状態
 
-JSON は `schema_version: 1` を先頭にし、以下を含みます。
+JSON は `schema_version: 1` を持ち、以下を含みます。
 
+- `scoring_version`: 採点規則の版。現在は `5`。このフィールドがない記録は版 1 で、
+  gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
+  テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
+  採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
-- `tests`: 各テストの suite/name/status
+- `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の
+  列挙順によらず `fail` > `skip` > `pass` の順で 1 件にまとめます。failure / error がなく実行されなかったテスト
+  （`<skip>` / `<skipped>` 子要素、`result="skipped"` / `result="suppressed"`、
+  `status="notrun"`、開始時刻 `timestamp` が epoch 0（地方時表記で 1969 / 1970 年）、
+  `file` があって `time` がない）は `skip`。gtest は global set-up の `GTEST_SKIP()`
+  などで開始しなかったテストを `result="completed"` と書くため、開始時刻で判定します。
+  `--gtest_list_tests` が一覧にしただけのテストは `file` / `line` だけを持ちます。
+  pytest や ament の lint は実行したテストにも `status` / `timestamp` を書かないので、
+  この 2 つがないことだけでは `skip` にしません。
 - `counts`: `total` / `pass` / `fail` / `skip`
 - `image`, `package`
 - `required_suites`: `--require-suite` で指定したスイート名（リスト）
@@ -67,11 +79,13 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 
 状態の定義:
 
-- `pass`: 構築が通り、少なくとも 1 つのテストが走り、全テストが合格。
+- `pass`: 構築が通り、少なくとも 1 つのテストが走り、走ったテストがすべて合格。
+  下記の必須の採点テスト以外の skip は判定に影響しません。
 - `task_fail`: コンパイル失敗、いずれかのテスト不合格、テストが 0 件、
   または構築完了後に timeout を超えた走査。
 - `invalid_submission`: 構築は通ったが、`--require-suite` で指定した採点器のスイートから
-  1 件のテストも走らなかった。不合格のテストがあればそちらは無視してこちら優先。
+  1 件のテストも走らなかった。または必須の採点テストが欠けたか skip になった。
+  不合格のテストがあればそちらは無視してこちら優先。
 - `infra_error`: docker の欠落・image の欠落・OOM による中断、
   構築出力前にcontainerが終了、XMLが読み込めない等、controller/環境の故障。
   構築前に timeout を超えた走査もこちら。
@@ -97,6 +111,9 @@ JSON は `schema_version: 1` を先頭にし、以下を含みます。
 - `--tests` で渡した採点器の C++ ソースから期待する `TEST`/`TEST_F`/`TEST_P` の
   ペアを抽出し、結果にそれぞれ出現しなければ `invalid_submission`（phase `test`）
   にします。同じスイートの別の `TEST` では要件を満たしません。
+- `--tests` で宣言されたテスト、または `--require-suite` のスイート内のテストが skip
+  の場合も `invalid_submission` です。ただし `DISABLED_` で無効化したテスト・スイートは
+  対象外です（必須スイートの全テストが走らなかった場合は `invalid_submission`）。
 - 早期の `infra_error` / 使用誤りの記録も、通常の記録と同じフィールド
   （`tests: []`、`counts` のすべての 0、`image`、`package`、`required_suites`、
   `timed_out`、`docker_argv: null`、メッセージは `note`）を持ちます。

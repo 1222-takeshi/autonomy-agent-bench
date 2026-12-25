@@ -211,13 +211,15 @@ class SavedEvidenceCountsTest(unittest.TestCase):
             args, start, start, dict(status="pass", phase="test"), {"tests": [dict(test) for test in ROWS]},
         )
         self.assertEqual(record["counts"], GOOD)
-        digests = self.save_verify((self.root / "verify.json").read_bytes(), identity=identity)
+        # bench.run は verify と同じ package を run.json に記録する。
+        run_fields = {**identity, "package": args.package}
+        digests = self.save_verify((self.root / "verify.json").read_bytes(), identity=run_fields)
         self.assertEqual(
             read_saved_evidence(self.root, required_cases=REQUIRED, **digests), {"status": "verified", **identity},
         )
 
         verify.write_result(args.out, {**record, "counts": ALL_PASS})
-        digests = self.save_verify((self.root / "verify.json").read_bytes(), identity=identity)
+        digests = self.save_verify((self.root / "verify.json").read_bytes(), identity=run_fields)
         self.assertEqual(
             read_saved_evidence(self.root, required_cases=REQUIRED, **digests), held("test_counts_mismatch"),
         )

@@ -56,7 +56,7 @@ def _read_record(run_dir):
         return None, "run.json is missing"
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
+    except (ValueError, OSError, RecursionError):
         return None, "run.json could not be parsed"
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         return None, "unsupported schema_version"
