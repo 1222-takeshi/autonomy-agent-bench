@@ -19,7 +19,10 @@
    - 同じパスの重複。
 3. agent を子プロセスとして起動する。作業ディレクトリは `workspace/` にする。
    - 環境変数は許可リスト（`PATH`、`HOME` など）、agent 定義の `env`、`BENCH_*` だけを渡す。
-   - 制限時間を超えたら process group に SIGTERM、猶予後に SIGKILL を送る。猶予（`--kill-grace`）の既定は、隔離ランチャーが後片付けを終えられる 120 秒。
+   - 制限時間を超えたら process group に SIGTERM、猶予後に SIGKILL を送る。猶予（`--kill-grace`）の既定は 420 秒。
+     SIGTERM から隔離ランチャーの終了までに見込む Docker コマンドのタイムアウト合計は最大 390 秒。
+     準備中は実行中の準備コマンド 120 秒と撤去 270 秒、候補起動後は候補の強制停止 30 秒、egress の停止・ログ回収 90 秒、撤去 270 秒を見込む。
+     SIGTERM を受けたランチャーは残存の再確認待ちを打ち切る。
 4. agent の終了後に、次の 4 点を確かめる。
    - workspace の変更（追加・変更・削除）を洗い出す。
    - `editable_paths` の外の変更、シンボリックリンク、特殊ファイルがあれば `invalid_submission` とする。
@@ -36,7 +39,7 @@ python3 -m bench.run --catalog cases/catalog.json --case ALG-001 \
     --bundle <bundle.tar> --package autoware_interpolation \
     --grader-tests <採点テストのディレクトリ> --agent <agent.json> \
     --runs-dir <runs> [--run-id ID] [--rerun-of ID --reason TEXT] \
-    [--verify-cmd '<JSON配列>'] [--verify-timeout 1800] [--kill-grace 120]
+    [--verify-cmd '<JSON配列>'] [--verify-timeout 1800] [--kill-grace 420]
 ```
 
 bundle・採点テスト・runs はリポジトリの外（非公開の cache）に置く。

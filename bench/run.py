@@ -31,8 +31,8 @@ SCHEMA_VERSION = 1
 ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME")
 RUN_ID_RE = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 STATUSES = ("pass", "task_fail", "invalid_submission", "infra_error")
-# 隔離ランチャーの後片付けが最悪で約 110 秒かかるため、それより長くする。
-DEFAULT_KILL_GRACE = 120
+# SIGTERM 後の Docker コマンドのタイムアウト合計は、準備中・候補起動後ともに最大 390 秒。
+DEFAULT_KILL_GRACE = 420
 
 
 class UsageError(Exception):

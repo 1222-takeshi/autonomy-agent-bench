@@ -691,7 +691,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         nonlocal cancelled
         already_cancelled, cancelled = cancelled, True
         if proc is not None and not already_cancelled:
-            _docker(docker, ["docker", "kill", names_obj["agent"]], 10)
+            _docker(docker, ["docker", "kill", names_obj["agent"]], TEARDOWN_TIMEOUT)
 
     old_term = signal.signal(signal.SIGTERM, on_signal)
     old_int = signal.signal(signal.SIGINT, on_signal)
