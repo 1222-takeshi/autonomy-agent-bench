@@ -57,6 +57,12 @@ When adding a benchmark case, run it on the other active models under the same s
 Integration cases cover QoS, DDS, namespaces and remapping, TF, timestamps, and clocks.
 The benchmark records the explanation of the cause, functional pass/fail, regressions, time spent, tokens, and tool operations separately.
 
+**Evaluation scope and drafts**
+
+- Official evaluation covers only the 4 ready cases registered in `cases/catalog.json` (ALG-001, ALG-002, INT-001, and FEAT-001); all four are C++ / ROS 2 cases.
+- Public starters under `cases/drafts/` (8 topics, 10 language units: 8 Python, 1 C++17, and 1 Rust 2021) are unpromoted drafts. They are not registered in the catalog and are excluded from official evaluation results.
+- Comparing the same topics across Python, C++, and Rust is a future design-stage plan documented in [docs/language-matrix.md](docs/language-matrix.md), not the current release state.
+
 ## Usage
 
 Requires Python 3.10 or later and uses only the standard library. The commands currently perform static catalog checks and do not run models, ROS, or cases.

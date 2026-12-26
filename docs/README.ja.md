@@ -43,6 +43,12 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 統合系はQoS・DDS・namespace/remapping・TF・stamp/clockを対象に含める。
 原因の説明、機能の合否、回帰、作業時間、tokens、ツール操作を別々に記録する。
 
+**評価対象と draft の区別**
+
+- 正式評価の対象は、`cases/catalog.json` に登録された ready 4件（ALG-001・ALG-002・INT-001・FEAT-001）のみで、すべて C++／ROS 2 のケースである。
+- `cases/drafts/` にある公開スターター（8題材、言語単位10件: Python 8件・C++17 1件・Rust 2021 1件）はいずれも未昇格の draft で、catalog には登録されておらず、正式評価の集計対象に含まれない。
+- Python／C++／Rust の3言語で同一題材を比較する計画は [language-matrix.md](language-matrix.md) に書かれた設計段階の将来計画であり、現行の提供状態ではない。
+
 ## 使い方
 
 Python 3.10以上、標準ライブラリのみ。現時点のコマンドは静的な台帳検査であり、モデル・ROS・ケースを実行しない。
