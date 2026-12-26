@@ -8,6 +8,7 @@ authenticity of the agent itself; the grader owns that job.
 """
 import argparse
 import json
+import math
 import os
 import platform
 import re
@@ -124,17 +125,28 @@ def agent_env(agent, bench_vars, base=None):
     return env
 
 
+def _load_record(path):
+    """Return the JSON object in ``path``, or ``None`` if ``run.json`` cannot carry it.
+
+    Non-UTF-8 bytes, bad JSON, a non-object and nesting too deep to parse or to
+    write back all give ``None``. An ``OSError`` is left to the caller.
+    """
+    try:
+        record = json.loads(Path(path).read_text(encoding="utf-8"))
+        # run.json はこの記録を最大2段下に indent=2 で書く。3.12 は読めても書けない深さがある。
+        json.dumps({"agent": {"sandbox": record}}, indent=2)
+    except (ValueError, RecursionError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
 def read_usage(path):
     """Return ``(usage_object, None)`` or ``(None, note)`` for a usage file."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        obj = _load_record(path)
     except OSError:
         return (None, "usage file missing")
-    try:
-        obj = json.loads(text)
-    except ValueError:
-        return (None, "usage file invalid")
-    if not isinstance(obj, dict):
+    if obj is None:
         return (None, "usage file invalid")
     return (obj, None)
 
@@ -148,7 +160,12 @@ def budget_exceeded(usage, limits):
         value = usage.get(key)
         if value is None:
             value = usage.get(key + "_observed")
-        if isinstance(value, int) and not isinstance(value, bool) and value > limits.get(key, 0):
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and not (isinstance(value, float) and math.isnan(value))
+            and value > limits.get(key, 0)
+        ):
             exceeded.append(key)
     return exceeded
 
@@ -265,14 +282,10 @@ def grade(verify_cmd, image, workspace, package, grader_tests, out_path, timeout
     except subprocess.TimeoutExpired:
         return (None, "verify timed out")
     try:
-        text = Path(out_path).read_text(encoding="utf-8")
+        record = _load_record(out_path)
     except OSError:
-        return (None, "verify record missing or invalid")
-    try:
-        record = json.loads(text)
-    except ValueError:
-        return (None, "verify record missing or invalid")
-    if not isinstance(record, dict):
+        record = None
+    if record is None:
         return (None, "verify record missing or invalid")
     return (record, None)
 

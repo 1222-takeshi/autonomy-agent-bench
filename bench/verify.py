@@ -24,6 +24,14 @@ from pathlib import Path
 from bench.workspace import IGNORED_ANY, IGNORED_TOP
 
 SCHEMA_VERSION = 1
+# Grading rules, recorded in verify.json; records without it used version 1,
+# which counted most skipped/disabled gtest and pytest cases as passed. Version 2
+# still passed gtest cases that never started; versions up to 3 kept only the first
+# of several results for one test, so a pass could hide a skip or a failure.
+# Version 4 still passed the testcases of a --gtest_list_tests listing.
+SCORING_VERSION = 5
+# Which result stands when one test is reported more than once: the higher rank.
+STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}
 
 # TEST / TEST_F / TEST_P macro, tolerant of surrounding whitespace. The suite is a
 # single word component so a grader ``class`` is matched exactly or by its last
@@ -433,11 +441,26 @@ def run_in_docker(argv, timeout):
 
 
 def _classify_testcase(suite, name, testcase):
-    """failure/error beat skip regardless of child order; skip applies only if nothing failed."""
+    """failure/error beat skip regardless of child order; skip applies only if nothing failed.
+
+    A case that did not run is a skip: a ``<skip>``/``<skipped>`` child (pytest
+    skip/xfail, gtest 1.11+), ``result="skipped"`` (all gtest 1.10 writes),
+    ``status="notrun"``/``result="suppressed"`` (gtest ``DISABLED_``), an
+    epoch 0 start time (gtest writes a case it never started, e.g. global set-up
+    called ``GTEST_SKIP``, as ``result="completed"``) or a ``file`` without a
+    ``time``, which is how ``--gtest_list_tests`` only lists a case. A missing
+    ``status`` or ``timestamp`` proves nothing: pytest and ament lint omit both.
+    """
     tags = {child.tag for child in testcase.iter()}
     if tags & {"failure", "error"}:
         status = "fail"
-    elif "skip" in tags:
+    elif (tags & {"skip", "skipped"}
+          or testcase.get("result") in ("skipped", "suppressed")
+          or testcase.get("status") == "notrun"
+          # listed, not run
+          or ("file" in testcase.attrib and "time" not in testcase.attrib)
+          # epoch 0 in local time: 1969 west of UTC, 1970 elsewhere
+          or testcase.get("timestamp", "").startswith(("1969-", "1970-"))):
         status = "skip"
     else:
         status = "pass"
@@ -451,12 +474,14 @@ def collect_tests(tests_root):
     a symlinked file: a link under the results root is skipped outright so the
     container cannot smuggle host-side results in. Malformed result XML is
     raised as an infra error rather than dropped, so a forged or undelivered
-    result is reported instead of treated as a clean run.
+    result is reported instead of treated as a clean run. One record is kept per
+    (suite, name); duplicates merge as fail over skip over pass, so the outcome
+    does not depend on the order in which the files are listed.
     """
     root = Path(tests_root)
-    results, seen = [], set()
+    results = {}  # (suite, name) -> record, in first-seen order
     if not root.is_dir() or any(parent.is_symlink() for parent in (root, *root.parents)):
-        return results
+        return []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_walk_error):
         if _dirpath_has_symlink(root, dirpath):
             # A symlinked component anywhere under the results root means every
@@ -483,11 +508,9 @@ def collect_tests(tests_root):
                 name = testcase.get("name") or ""
                 record = _classify_testcase(suite, name, testcase)
                 key = (record["suite"], record["name"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append(record)
-    return results
+                if key not in results or STATUS_RANK[record["status"]] > STATUS_RANK[results[key]["status"]]:
+                    results[key] = record
+    return list(results.values())
 
 
 def _looks_like_result_xml(name):
@@ -578,6 +601,31 @@ def expected_grader_tests_missing(tests, pairs):
     return missing[:5]
 
 
+def _is_disabled(suite, name):
+    """True for gtest ``DISABLED_`` suites/cases, including parameterized ones."""
+    return any(part.startswith("DISABLED_") for part in re.split(r"[./]", suite + "/" + name))
+
+
+def skipped_grader_tests(tests, pairs, required):
+    """Declared grader pairs and required suites that were skipped.
+
+    ``DISABLED_`` cases were switched off by the test author and are tolerated,
+    but a required suite in which no case ran at all is still reported.
+    """
+    skips = [record for record in tests
+             if record["status"] == "skip" and not _is_disabled(record["suite"], record["name"])]
+    skipped = [
+        suite + "." + name for suite, name in pairs
+        if any(record["name"] == name and suite in (record["suite"], record["suite"].split(".")[-1])
+               for record in skips)
+    ]
+    for wanted in filter(None, required):
+        ran = [record for record in tests if record["status"] != "skip"]
+        if wanted not in _present_suites(ran) or wanted in _present_suites(skips):
+            skipped.append(wanted)
+    return list(dict.fromkeys(skipped))[:5]
+
+
 def evaluate(exit_code, tests, output):
     """Map a container run to a status/phase/note decision."""
     failed = [test for test in tests if test["status"] == "fail"]
@@ -656,6 +704,7 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus,
 def _base_record(args, start, end):
     record = dict()
     record["schema_version"] = SCHEMA_VERSION
+    record["scoring_version"] = SCORING_VERSION
     for field, path in (("workspace_sha256", args.workspace), ("tests_sha256", args.tests)):
         try:
             record[field] = sha256_tree(path) if path is not None else None
@@ -853,7 +902,7 @@ def main(argv=None):
             decision = dict(status="infra_error", phase="infra",
                             note="container timed out before the package built")
 
-    # A grader suite with zero cases means the candidate's edits skipped it, so the
+    # A grader test that is absent or skipped means the candidate's edits skipped it, so the
     # result cannot be scored. This only applies once the build actually ran tests
     # (it cannot be asserted while the container is still running after a timeout).
     required_suites = list(args.require_suite)
@@ -861,23 +910,30 @@ def main(argv=None):
     if not result["timed_out"]:
         build_succeeded = bool(result["tests"]) or built_all
         if build_succeeded:
+            # (note prefix, results, declared pairs, required suites) per graded package,
+            # so one package's results can never stand in for another's.
             if extended:
-                grader_missing = [name + ":" + missing for name, pairs in scoped_pairs.items()
-                                  for missing in expected_grader_tests_missing(
-                                      [test for test in result["tests"] if test.get("package") == name], pairs)]
+                required_by_package = {name: [] for name in names}
+                for suite in required_suites:
+                    owner, separator, local_suite = suite.partition(":")
+                    if separator and owner in required_by_package:
+                        required_by_package[owner].append(local_suite)
+                    else:
+                        required_by_package[args.package].append(suite)
+                checks = [(name + ":",
+                           [test for test in result["tests"] if test.get("package") == name],
+                           scoped_pairs.get(name, []), required_by_package[name])
+                          for name in names]
             else:
-                grader_missing = expected_grader_tests_missing(result["tests"], expected_pairs)
-            missing = []
-            for suite in required_suites:
-                if extended and ":" in suite and suite.split(":", 1)[0] in names:
-                    name, local_suite = suite.split(":", 1)
-                    scoped = [test for test in result["tests"] if test.get("package") == name]
-                    missing.extend(name + ":" + item for item in missing_required_suites(scoped, [local_suite]))
-                else:
-                    scoped = ([test for test in result["tests"] if test.get("package") == args.package]
-                              if extended else result["tests"])
-                    missing.extend(missing_required_suites(scoped, [suite]))
-            # Required-suite gaps are reported first; both are invalid_submission.
+                checks = [("", result["tests"], expected_pairs, required_suites)]
+            missing, skipped = [], []
+            for prefix, tests, pairs, required in checks:
+                missing += [prefix + item for item in missing_required_suites(tests, required)]
+                grader_missing += [prefix + item
+                                   for item in expected_grader_tests_missing(tests, pairs)]
+                skipped += [prefix + item
+                            for item in skipped_grader_tests(tests, pairs, required)]
+            # Required-suite gaps are reported first; all are invalid_submission.
             if missing:
                 decision = dict(
                     status="invalid_submission",
@@ -889,6 +945,12 @@ def main(argv=None):
                     status="invalid_submission",
                     phase="test",
                     note="grader tests did not run: " + ", ".join(grader_missing),
+                )
+            elif skipped:
+                decision = dict(
+                    status="invalid_submission",
+                    phase="test",
+                    note="required grader tests were skipped: " + ", ".join(skipped),
                 )
 
     record = _write_record(

@@ -8,7 +8,7 @@
   "source_kind": "candidate",
   "ready_status": "not ready; owner decision required",
   "track": "algorithm_debug",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "synthetic_only": true,
   "real_world_claim": "none",
   "provenance": "fully synthetic; deterministic generator and public samples",
@@ -68,6 +68,7 @@
   },
   "tolerance_policy": {
     "segment": "exact",
+    "segment_formula": "README normative per-segment binary64 formula (same as starter)",
     "float_absolute": 1e-09,
     "float_relative": 1e-09,
     "tie": "exact distance then smallest segment then t"
@@ -88,11 +89,11 @@
     "The contract requires exact outputs, so approximate nearest-neighbour answers are not acceptable."
   ],
   "file_sha256": {
-    "README.md": "9344e774f5f65c308f7aae3bbb5d03a0ac1a3ed050fbc6d55be205e3e93446e0",
+    "README.md": "a95de16549794b5eafd06166730536faf0c695328b173699ae66d178534e492e",
     "generator/generate.py": "5d9667c39b24d18a305a78330296afb71cbb155f2d284fc59be407d2ded50ba6",
     "samples/practice_seed_19.json": "d5c04b46ce29c46e72a2cce92ad7d0203b637adaf73d1726ae967699bca60292",
     "samples/practice_seed_7.json": "651a0a62a8fa37e5a6831d8374c8ecfe92f9632fdcf4ca86fbe12a0978dcc7c0",
-    "starter/CMakeLists.txt": "eab871c16eddd3dd6d1a18f50dadfa8cbc1f717264af302f305a9c1392343ab8",
+    "starter/CMakeLists.txt": "fc2b44c9f31f6b9ba44c75cd3569972539575f602dd80fadf30d0524ef341b93",
     "starter/include/path_projector.hpp": "67d646f2dc0a1b0c1d9a78b303247072842e619c0500c8a4c4e77336c36bd864",
     "starter/src/path_projector.cpp": "6b0141ae7928edbf3a45ded13921397422a9969bd1a109b08aa59ab522ec420e",
     "starter/test/test_smoke.cpp": "85be702ba799b3bb0fcb39477ecc419f0bb922871393bc152d7a2529544ae091"

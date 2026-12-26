@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,48 @@ class V3HardDraftTests(unittest.TestCase):
                 self.assertEqual({sample["seed"] for sample in meta["samples"]}, {7, 19})
                 for sample in meta["samples"]:
                     self.assertEqual(sha256(case / sample["path"]), sample["sha256"])
+
+    def test_projection_segment_formula_is_normative(self):
+        case = ROOT / "cases/drafts/exact_path_projection_perf"
+        readme = (case / "README.md").read_text(encoding="utf-8")
+        source = (case / "starter/src/path_projector.cpp").read_text(encoding="utf-8")
+        formula = re.search(r"```cpp\n(.*?)```", readme, re.DOTALL)
+        self.assertIsNotNone(formula, "README must state the per-segment formula")
+        self.assertIn(" ".join(formula.group(1).split()), " ".join(source.split()))
+        self.assertIn("-ffp-contract=off", (case / "starter/CMakeLists.txt").read_text())
+
+    @unittest.skipUnless(shutil.which("g++"), "g++ is not installed")
+    def test_projection_shared_vertex_follows_computed_distance(self):
+        """共有頂点では丸めで小さい側のsegが決まり、最小segとは限らない。"""
+        def distance2(a, b, q):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            t = min(max(((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy), 0.0), 1.0)
+            ex, ey = q[0] - (a[0] + t * dx), q[1] - (a[1] + t * dy)
+            return ex * ex + ey * ey
+
+        case = ROOT / "cases/drafts/exact_path_projection_perf"
+        vertex_cases = [  # (path, query, expected seg)
+            (((-5.4, -2.5), (4.2, 6.1), (7.5, -6.0)), (3.1, 8.4), 1),
+            (((0.6, 6.6), (-5.4, -3.7), (7.4, 1.6)), (-4.9, -6.7), 0),
+        ]
+        calls = []
+        for path, query, expected in vertex_cases:
+            distances = [distance2(path[i], path[i + 1], query) for i in (0, 1)]
+            self.assertNotEqual(distances[0], distances[1])
+            self.assertEqual(distances.index(min(distances)), expected)
+            points = ",".join("{%r,%r}" % point for point in path)
+            calls.append("p.set_path({%s}); std::printf(\"%%zu\\n\", p.project(%r,%r).seg);"
+                         % (points, *query))
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.cpp"
+            main.write_text('#include <cstdio>\n#include "path_projector.hpp"\n'
+                            "int main() { exact_path::ExactPathProjector p; %s }\n" % " ".join(calls))
+            binary = Path(directory) / "vertex"
+            subprocess.run(["g++", "-std=c++17", "-ffp-contract=off", "-I", str(case / "starter/include"),
+                            str(main), str(case / "starter/src/path_projector.cpp"), "-o", str(binary)],
+                           check=True, capture_output=True, timeout=60)
+            output = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(output.stdout.split(), [str(expected) for _, _, expected in vertex_cases])
 
     def test_samples_regenerate_byte_identically(self):
         with tempfile.TemporaryDirectory() as directory:

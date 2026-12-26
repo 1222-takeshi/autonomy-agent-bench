@@ -140,7 +140,7 @@ class CodexAdapterTest(unittest.TestCase):
                              ["docker", "logs", egress_name])
 
             def undecodable_logs(argv, **kwargs):
-                if argv == ["docker", "logs", egress_name] and kwargs["timeout"] == 5:
+                if argv == ["docker", "logs", egress_name] and kwargs["timeout"] == sandbox.TEARDOWN_TIMEOUT:
                     raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "mock")
                 return docker(argv, **kwargs)
 

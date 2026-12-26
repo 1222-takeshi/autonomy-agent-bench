@@ -35,16 +35,9 @@ def provider_config(model, base_url, egress_port, variant=None):
         "mcp": {"servers": {}},
         "automations": False,
         "warming": False,
-        "policies": [
-            {"action": "provider.use", "resource": "*", "effect": "deny"},
-            {"action": "provider.use", "resource": "bench", "effect": "allow"},
-            {"action": "tool.use", "resource": "*", "effect": "deny"},
-            *({"action": "tool.use", "resource": tool + ":*", "effect": "allow"}
-              for tool in ("shell", "read", "edit", "write", "patch", "glob", "grep", "todowrite")),
-            *({"action": action, "resource": "*", "effect": "deny"}
-              for action in ("mcp.use", "skill.use", "plugin.use", "websearch.use",
-                             "integration.connect", "integration.use")),
-        ],
+        # 組み込み opencode.tools プラグインを無効化する。v2.5.1 の
+        # opencode_worktree_remove は edit 権限で判定されるため名前 deny では止まらない。
+        "plugins": ["-opencode.tools"],
         "permissions": [
             {"action": "*", "resource": "*", "effect": "deny"},
             *({"action": tool, "resource": "*", "effect": "allow"} for tool in _TOOLS),

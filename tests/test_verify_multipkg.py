@@ -104,6 +104,33 @@ class MultiPackageTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(out.read_text())["status"], "invalid_submission")
 
+    def test_grader_skip_in_one_package_is_not_hidden_by_another_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "ws"
+            package(workspace, "a")
+            package(workspace, "b")
+            grader = root / "grade.cpp"
+            grader.write_text("TEST(Hidden, Exact) {}")
+            out = root / "out.json"
+            base = ["--image", "test", "--workspace", str(workspace), "--package", "a",
+                    "--extra-package", "b", "--out", str(out)]
+            graders = ["--grader-test", "a:" + str(grader), "--grader-test", "b:" + str(grader)]
+            for skipped, argv, expected in (
+                    ("b", graders, "b:Hidden.Exact"),
+                    ("a", graders, "a:Hidden.Exact"),
+                    ("b", ["--require-suite", "Hidden", "--require-suite", "b:Hidden"], "b:Hidden")):
+                result = dict(exit_code=0, stdout="ok", stderr="", timed_out=False,
+                              tests=[dict(package=name, suite="Hidden", name="Exact",
+                                          status="skip" if name == skipped else "pass")
+                                     for name in ("a", "b")])
+                with self.subTest(skipped=skipped, argv=argv), \
+                        mock.patch.object(verify, "run_verification", return_value=result):
+                    self.assertEqual(verify.main(base + argv), 1)
+                    record = json.loads(out.read_text())
+                    self.assertEqual(record["status"], "invalid_submission")
+                    self.assertEqual(record["note"], "required grader tests were skipped: " + expected)
+
     def test_grader_digest_covers_every_copied_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

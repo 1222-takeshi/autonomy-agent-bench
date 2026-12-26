@@ -4,7 +4,7 @@
 
 開発者が、Autoware等の実装バグ・統合バグ・機能追加をLLM agentへ任せられる範囲を測る。
 コードを生成できたかに加え、観測から原因を絞り、既存契約を保って変更し、再現可能な検証を残せたかを評価する。
-初期成果物は3系統のdraft台帳と静的validator。実行済みのベンチマークではない。
+初期版（v1 契約策定時点）の成果物は3系統のdraft台帳と静的validatorだった。現在のrunner・採点器・readyケース・実行記録・README主比較表の仕様と結果は、[README](../README.md)・[runner.md](runner.md)・[verify.md](verify.md)・[run-records.md](run-records.md) を参照する。
 
 ## Actors / Surfaces
 
@@ -29,7 +29,7 @@ agentは採点用データ・参照解・修正済みcommit/PR・他モデルの
 候補bundleに含める情報はallowlistで組み立てる。repo全体や親ディレクトリをそのまま渡さない。
 
 実行runnerではモデルID・量子化・推論基盤・思考・context/出力上限・時間・tool回数・ツール版・hardware・seed・cache条件をrun manifestへ残す。
-同じケースの比較では入力、予算の上限と計数単位、環境、採点を揃える。異なるクライアントを含む全構成で、実効ツール権限（使えるツール、実行できる操作、その制約）と評価に影響する実行条件の同等性を元記録から確認する。比較表のクライアント専用列（英語版は `Client`）には名前と版を記載し、同一クライアントの版は揃える。共通ツール予算ではモデルがクライアントに発行した呼び出しを1回と数える。Claude Code の Bash と Codex の Code Mode は、どちらも1回の呼び出しで複数の操作を実行できる。API制限やcontext不足も記録する。
+統制した比較では同じケースの入力、予算の上限と計数単位、環境、採点を揃える。異なるクライアントを含む全構成で、実効ツール権限（使えるツール、実行できる操作、その制約）と評価に影響する実行条件の同等性を元記録から確認する。同様に同一クライアントの版も揃える。README 主比較表は運用上の一覧として条件差がある構成も併記でき、同等性が未確認の項目はその旨を注記する。クライアント専用列（英語版は `Client`）には名前と版を記載し、未記録は `-` とする。各並列列は4ケース各3試行の /12、合計は /36 を維持し、合格数／予定試行数として未採点件数を別記する。欠損は捏造せず `-` とする（[掲載規約](../AGENTS.md#benchmark-invariants)）。共通ツール予算ではモデルがクライアントに発行した呼び出しを1回と数える。Claude Code の Bash と Codex の Code Mode は、どちらも1回の呼び出しで複数の操作を実行できる。API制限やcontext不足も記録する。
 再実行は新しいrun IDにし、理由と全attemptを保持する。途中runを完了扱いにしない。
 
 ## Scoring / Failure and recovery
@@ -56,7 +56,5 @@ runnerはhashを実データと照合し、candidateから参照解・grader・�
 
 ## Non-goals / Open questions / Handoff
 
-この初期版はagent runner、ROS/Autoware実行環境、case bundle、実採点器、モデル比較表を含まない。実車の妥当性認定にも使わない。
-未決: 対象Autoware revision、採用する既知不具合、初期ROS distro/RMW、総tokens/時間/tool予算、最初の比較モデル、artifact保管先。
-個別ケースは[#2](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2)・[#3](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3)・[#4](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4)で具体化する。
-次の実装はケース選定と参照/誤修正controlの再現から開始し、その証拠を使ってrunnerの採点境界を検証する。
+本ベンチマークは実車の妥当性認定には使わない。
+（以下は初期版 v1 契約策定時の履歴メモ）初期契約の段階では agent runner・ROS/Autoware実行環境・case bundle・実採点器・モデル比較表を範囲外とし、対象Autoware revision・既知不具合・初期ROS distro/RMW・予算・最初の比較モデル・artifact保管先を未決としていた。その後 [#2](https://github.com/1222-takeshi/autonomy-agent-bench/issues/2)・[#3](https://github.com/1222-takeshi/autonomy-agent-bench/issues/3)・[#4](https://github.com/1222-takeshi/autonomy-agent-bench/issues/4) 等で具体化され、現行のrunner・採点器・実行記録・モデル比較表は [README](../README.md)・[runner.md](runner.md)・[verify.md](verify.md)・[run-records.md](run-records.md) に整備済みである。

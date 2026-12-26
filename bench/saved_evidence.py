@@ -248,6 +248,15 @@ def read_saved_evidence(
         if image != result["image"]:
             return _held("grader_image_mismatch")
 
+    # verify に package がある形式だけ、採点対象の一致を確認する。
+    if "package" in grading:
+        run_package = manifest.get("package")
+        verify_package = grading["package"]
+        if not all(isinstance(value, str) and value.strip() for value in (run_package, verify_package)):
+            return _held("invalid_package_identity")
+        if run_package != verify_package:
+            return _held("package_mismatch")
+
     if pairs is not None:
         reason = _required_case_reason(grading, pairs)
         if reason is not None:

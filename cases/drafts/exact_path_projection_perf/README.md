@@ -23,6 +23,31 @@ sは先頭頂点から射影点までの弧長[m]です。ゼロ長線分ではt
 距離が厳密に同じ場合は最小seg、さらに最小tを選びます。許容誤差で同点を拡大しません。
 線分番号は厳密一致、浮動値はbinary64の独立全走査と絶対・相対誤差1e-9で比較します。
 
+### 線分ごとの計算式（規範）
+
+最近傍、同点、segは、starterの次の式をbinary64で記述順に評価した結果で定義します。
+`best.d2`は+∞から始め、線分番号iの昇順に比較します。`prefix_[0]`は0、
+`prefix_[i + 1]`は`prefix_[i] + std::hypot(dx, dy)`（線分iのdx、dy）です。
+
+```cpp
+const auto a = points_[i], b = points_[i + 1];
+const double dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy;
+const double t =
+    length2 == 0
+        ? 0
+        : std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length2, 0.0, 1.0);
+const double px = a.x + t * dx, py = a.y + t * dy;
+const double ex = x - px, ey = y - py, distance2 = ex * ex + ey * ey;
+if (distance2 < best.d2)
+  best = {i, t, px, py, distance2, prefix_[i] + std::sqrt(length2) * t};
+```
+
+共有頂点へ射影する場合でも、線分iの`t=1`と線分i+1の`t=0`では`distance2`が丸めで
+異なることがあります。このとき選ぶのは計算値が小さい側で、ビット単位で等しい場合だけ最小segです。
+数学的に等価な別の式への置き換え、FMA縮約、`-ffast-math`は結果を変えるため使えません
+（`starter/CMakeLists.txt`は`-ffp-contract=off`を指定します）。
+枝刈りをする場合も、この式の`distance2`で全走査と同じ線分を選ぶ必要があります。
+
 空・1点path、未初期化query、NaN/無限大/範囲外座標、空update、範囲外update、
 範囲外hintは `std::invalid_argument`。不正な更新後は直前のpathを保持してください。
 queryは入力とpathを変更せず、set_pathは前のpathを完全に置換します。
