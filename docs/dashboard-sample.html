@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Autonomy Benchmark Dashboard</title>
+<style>
+:root {
+  color-scheme: light; --ink: #17282c; --muted: #4e6062; --accent: #087568;
+  --paper: #f4f5ef; --panel: #fff; --line: #d9e2dd;
+  font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.5; }
+.shell { width: min(100% - 3rem, 77rem); margin-inline: auto; }
+header { background: #133b3b; color: #fff; padding: 2.8rem 0 2.2rem; border-bottom: 4px solid #67b9a4; }
+h1, h2 { font-family: Georgia, serif; letter-spacing: -.035em; line-height: 1.1; }
+h1 { font-size: clamp(2.25rem, 5vw, 4rem); font-weight: 500; margin: 0; }
+.source-note { margin: .8rem 0 0; color: #d3e7e1; overflow-wrap: anywhere; }
+main { padding: 2rem 0 3rem; }
+section + section { margin-top: 2rem; }
+h2 { margin: 0 0 .8rem; font-size: 1.9rem; font-weight: 600; }
+h3 { margin: 0 0 .5rem; font-size: .98rem; }
+.table-wrap, .radar, .bars, details, .empty { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; font-variant-numeric: tabular-nums; text-align: left; }
+th, td { padding: .9rem 1rem; vertical-align: top; }
+thead th { font-size: .78rem; color: #315653; background: #eaf1eb; white-space: nowrap; }
+tbody tr + tr { border-top: 1px solid var(--line); }
+tbody th, tbody td { overflow-wrap: anywhere; }
+tbody td:nth-child(2) { min-width: 7rem; }
+tbody td:nth-child(n+3) { white-space: nowrap; }
+.table-hint { display: none; }
+small { display: block; margin-top: .18rem; font-size: .76rem; color: var(--muted); font-weight: 400; }
+.charts { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.radar { display: grid; align-content: center; min-height: 13rem; padding: .5rem; }
+svg { display: block; width: 100%; height: auto; }
+svg text { fill: var(--ink); font-size: 13px; dominant-baseline: middle; }
+.radar-grid { fill: none; stroke: #bccdc8; }
+.radar-series { fill: var(--series); fill-opacity: .14; stroke: var(--series); stroke-width: 2; }
+.chart-note { margin: .4rem .6rem .6rem; color: var(--muted); font-size: .8rem; }
+.bars { padding: 0 1rem; }
+.category { padding: 1rem 0; overflow-wrap: anywhere; }
+.category + .category { border-top: 1px solid var(--line); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .22rem .5rem; margin-top: .55rem; font-size: .78rem; }
+li > span:first-child::before { content: ""; display: inline-block; width: .65em; height: .65em; margin-right: .4em; border-radius: 50%; background: var(--series); }
+.value { font-variant-numeric: tabular-nums; color: var(--muted); }
+meter { grid-column: 1 / -1; display: block; width: 100%; height: .55rem; appearance: none; background: #e7eeea; border-radius: .2rem; }
+meter::-webkit-meter-bar { background: #e7eeea; border: 0; }
+meter::-webkit-meter-optimum-value { background: var(--series); }
+meter::-moz-meter-bar { background: var(--series); }
+details { margin-top: 1rem; padding: .8rem 1rem; font-size: .86rem; }
+summary { cursor: pointer; font-weight: 650; }
+details p { color: var(--muted); max-width: 75ch; }
+.empty { padding: 1rem; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 52rem) { .charts { grid-template-columns: 1fr; } }
+@media (max-width: 34rem) {
+  .shell { width: calc(100% - 1.5rem); }
+  th, td { padding-inline: .65rem; }
+  .table-hint { display: block; color: var(--muted); margin: .35rem 0 0; font-size: .78rem; }
+  svg text { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<header><div class="shell">
+  <h1>Autonomy Benchmark Dashboard</h1>
+  <p class="source-note">Illustrative data for two example configurations.</p>
+</div></header>
+<main class="shell">
+
+<section aria-labelledby="overview">
+  <h2 id="overview">Model overview</h2>
+  <div class="table-wrap" role="region" aria-labelledby="overview" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Model / configuration</th><th scope="col">Client</th>
+        <th scope="col">Pass@1 · scored</th><th scope="col">Unscored</th>
+        <th scope="col">Median case latency</th><th scope="col">Estimated tokens / pass</th></tr></thead>
+      <tbody><tr><th scope="row">Atlas Mini<small>sample-a</small></th><td>example-client 1.0</td><td>72.7% · 8/11</td><td>1</td><td>78.0 s <small>4/4 cases</small></td><td>35,100.0 <small>4/4 cases</small></td></tr>
+<tr><th scope="row">Cedar Pro<small>sample-b</small></th><td>example-client 1.0</td><td>83.3% · 10/12</td><td>0</td><td>102.0 s <small>4/4 cases</small></td><td>36,480.0 <small>4/4 cases</small></td></tr></tbody>
+    </table>
+  </div>
+  <p class="table-hint">Scroll the table to see all metrics.</p>
+</section>
+<section aria-labelledby="categories">
+  <h2 id="categories">Category pass@1</h2>
+  <div class="charts">
+    <div class="radar">
+      <svg viewBox="0 0 540 364" role="img" aria-labelledby="radar-title">
+<title id="radar-title">Category pass@1 from 0% at the center to 100% at the outer ring</title>
+<polygon class="radar-grid" points="270.00,153.75 294.47,196.12 245.53,196.12"/>
+<polygon class="radar-grid" points="270.00,125.50 318.93,210.25 221.07,210.25"/>
+<polygon class="radar-grid" points="270.00,97.25 343.40,224.37 196.60,224.38"/>
+<polygon class="radar-grid" points="270.00,69.00 367.86,238.50 172.14,238.50"/>
+<line class="radar-grid" x1="270" y1="182" x2="270.00" y2="69.00"><title>Algorithm debug</title></line>
+<text x="270.00" y="47.53" text-anchor="middle"><title>Algorithm debug</title><tspan x="270.00" dy="0">Algorithm debug</tspan></text>
+<line class="radar-grid" x1="270" y1="182" x2="367.86" y2="238.50"><title>Feature implementation</title></line>
+<text x="386.45" y="249.23" text-anchor="start"><title>Feature implementation</title><tspan x="386.45" dy="0">Feature</tspan><tspan x="386.45" dy="14">implementation</tspan></text>
+<line class="radar-grid" x1="270" y1="182" x2="172.14" y2="238.50"><title>Integration debug</title></line>
+<text x="153.55" y="249.24" text-anchor="end"><title>Integration debug</title><tspan x="153.55" dy="0">Integration debug</tspan></text>
+<polygon class="radar-series" style="--series:#087568;" points="270.00,87.83 335.24,219.67 221.07,210.25"><title>Atlas Mini · sample-a · example-client 1.0</title></polygon>
+<circle fill="#087568" cx="270.00" cy="87.83" r="3.5"><title>Atlas Mini · sample-a · example-client 1.0 · Algorithm debug · 83.3% · 5/6</title></circle>
+<circle fill="#087568" cx="335.24" cy="219.67" r="3.5"><title>Atlas Mini · sample-a · example-client 1.0 · Feature implementation · 66.7% · 2/3</title></circle>
+<circle fill="#087568" cx="221.07" cy="210.25" r="3.5"><title>Atlas Mini · sample-a · example-client 1.0 · Integration debug · 50.0% · 1/2</title></circle>
+<polygon class="radar-series" style="--series:#a54426;" points="270.00,106.67 367.86,238.50 172.14,238.50"><title>Cedar Pro · sample-b · example-client 1.0</title></polygon>
+<circle fill="#a54426" cx="270.00" cy="106.67" r="3.5"><title>Cedar Pro · sample-b · example-client 1.0 · Algorithm debug · 66.7% · 4/6</title></circle>
+<circle fill="#a54426" cx="367.86" cy="238.50" r="3.5"><title>Cedar Pro · sample-b · example-client 1.0 · Feature implementation · 100.0% · 3/3</title></circle>
+<circle fill="#a54426" cx="172.14" cy="238.50" r="3.5"><title>Cedar Pro · sample-b · example-client 1.0 · Integration debug · 100.0% · 3/3</title></circle>
+</svg>
+<p class="chart-note">Axes follow the bar categories clockwise from the top. Each ring adds 25 percentage points. Gaps indicate missing scores.</p>
+    </div>
+    <div class="bars"><div class="category"><h3>Algorithm debug</h3><ul><li style="--series:#087568"><span>Atlas Mini · sample-a · example-client 1.0</span><span class="value">83.3% · 5/6</span><meter aria-hidden="true" max="1" value="0.833333"></meter></li><li style="--series:#a54426"><span>Cedar Pro · sample-b · example-client 1.0</span><span class="value">66.7% · 4/6</span><meter aria-hidden="true" max="1" value="0.666667"></meter></li></ul></div>
+<div class="category"><h3>Feature implementation</h3><ul><li style="--series:#087568"><span>Atlas Mini · sample-a · example-client 1.0</span><span class="value">66.7% · 2/3</span><meter aria-hidden="true" max="1" value="0.666667"></meter></li><li style="--series:#a54426"><span>Cedar Pro · sample-b · example-client 1.0</span><span class="value">100.0% · 3/3</span><meter aria-hidden="true" max="1" value="1.000000"></meter></li></ul></div>
+<div class="category"><h3>Integration debug</h3><ul><li style="--series:#087568"><span>Atlas Mini · sample-a · example-client 1.0</span><span class="value">50.0% · 1/2</span><meter aria-hidden="true" max="1" value="0.500000"></meter></li><li style="--series:#a54426"><span>Cedar Pro · sample-b · example-client 1.0</span><span class="value">100.0% · 3/3</span><meter aria-hidden="true" max="1" value="1.000000"></meter></li></ul></div></div>
+  </div>
+</section>
+<details>
+  <summary>Metric definitions</summary>
+  <p><strong>Pass@1</strong> is passes divided by scored attempts. Task failures and invalid submissions count as scored.
+    Infrastructure errors and incomplete runs are shown as unscored.</p>
+  <p><strong>Latency</strong> is the median of available case-level median durations in seconds. The source rounds case medians to 0.1 minutes.</p>
+  <p><strong>Token efficiency</strong> (estimated tokens per pass) sums (median input + median output) × scored attempts over cases with both medians,
+    then divides by passes in the same cases. This uses case medians for all scored attempts in those cases.
+    A dash marks an undefined value. Cache reads are recorded separately by some clients.
+    Token accounting can vary by client. Coverage counts cases with the required metrics out of cases with scored attempts.</p>
+  <p>Each row represents a model and client configuration. Comparisons depend on the input suite, grader, execution conditions and case coverage.</p>
+</details>
+
+</main>
+</body>
+</html>

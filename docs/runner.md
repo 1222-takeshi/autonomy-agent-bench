@@ -115,6 +115,8 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 - 出力するのは集計値だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。
 
+JSON集計から[静的HTMLダッシュボード](dashboard.md)を生成できます。
+
 ## 限界
 
 agent 定義の `argv` を直接 host で動かすと、実モデルの比較に使える隔離にならない。
