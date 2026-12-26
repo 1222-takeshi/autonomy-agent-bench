@@ -1,0 +1,83 @@
+{
+  "schema_version": "1",
+  "id": "fixed_lag_replay",
+  "proposed_v2_id": "ALG-003",
+  "title": "固定lagの遅着観測・訂正再生器",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "localization/perception",
+  "version": "0.2.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/tracker.py:run",
+  "editable_paths": [
+    "starter/tracker.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "d35fa7c91dc5a2f9668b8e1e84d9ef820d0332d3c206ca2a52162989d2f0c69c",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "0e82835ce2dd7a5780dbcc256ed3f87e28321048c8ade745bc0512257e85b81f",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "abs 1e-8 + rel 1e-10 for x/v; integer times exact",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "af54a5c7095eb80d6901cc2a91827c8a16fe5ab41f2e0276444d5f4fd3fbf2a8",
+    "starter/test_smoke.py": "a0d62dfbd8751341e4eae8cb55971810116dd2d0db4f36db259ab87ef151e54d",
+    "generator/generate.py": "7307b3d572a9d54f9533b7de32664fdfed1864fe856c0a46de828bf3552dfe65"
+  }
+}
