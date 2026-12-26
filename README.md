@@ -4,32 +4,40 @@
 
 A benchmark for LLM agents that investigate, fix, and extend autonomous driving software such as Autoware. Alongside standalone competition problems, it evaluates development work that spans code, configuration, logs, and communications.
 
-## Model Comparison & Operating Policy (Updated 26/12/18)
+## Main Comparison Table (Updated 2026-12-20)
 
-A comparison table requires at least two configurations that are reproducible from the original records, with complete grading and required metrics for all four cases. Per case, the candidate image IDs, inputs, candidate resource limits (including CPU and memory), isolation, grading inputs and environment, shared budget limits and counting units, and attempt counts must match. Each table shows the client name and version in a dedicated **Client** column. The original records must demonstrate equivalent effective tool permissions (available tools, allowed operations, and restrictions) and equivalent evaluation conditions across all configurations, including those using different clients. Configurations using the same client must use the same version. For an isolated launcher configuration, every attempt must record the same upstream response model, which the table must identify. See the [benchmark invariants](AGENTS.md#benchmark-invariants).
+The owner's active models are shown together below. Each concurrency column covers the same four cases (ALG-001, ALG-002, INT-001, FEAT-001), with three attempts per case: 12 attempts per column, 36 across all three. Values are passes / scheduled attempts, including infrastructure failures in the denominator; they are not passes / graded attempts. `-` means unmeasured, unrecorded, or no complete batch of the required size. Results are an operational overview; client, hardware and container differences below prevent a controlled model-only ranking. See the [publication policy](AGENTS.md#benchmark-invariants).
 
-Use the [run records archive](docs/run-records.md) exclusively for runs with incomplete grading, missing measurements or records, stopped or failed preflight checks, unreproducible configurations, or no comparison partner with matching conditions and denominators. One pair currently qualifies for the comparison table: the isolated Claude Code runs of Claude Sonnet 5.5 and Claude Haiku 5.5 that started on 2026-12-17 (UTC).
+| Model | Nodes | Client | 1x /12 | 2x /12 | 4x /12 | Total /36 | Avg Time |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [DeepSeek-V4.1-Flash-1214 (EXL3)](docs/run-records.md#office-deepseek-opencode-dec) | 2-node Spark | OpenCode 2.5.1 | 12/12 | - | - | - | 465.42 s (n=12) |
+| [DeepSeek-V4-Flash-Vision-Exp](docs/run-records.md#office-vision-opencode-20261220) | 2-node Spark | OpenCode 2.5.1 | 11/12 | 12/12 | 12/12 | 35/36 | 976.41 s (n=36) |
+| [DeepSeek-V4.1-Flash-1214 (EXL3 1.55bpw)](docs/run-records.md#home-deepseek-opencode-p1-dec) | 1-node Spark | OpenCode 2.5.1 | 12/12 | 12/12 | 12/12 | 36/36 | 799.93 s (n=36) |
+| [Qwen4-35B-A3B](docs/run-records.md#home-qwen4-20261219) | 1-node Spark | OpenCode 2.5.1 | 12/12 | 11/12* | 11/12 | 34/36* | 1316.93 s (n=36) |
+| [Qwen3.8-Flash-Next (FP4)](docs/run-records.md#flashnext-opencode-20261220) | 1-node Spark | OpenCode 2.5.1 | 8/12* | 0/12* | 0/12* | 8/36* | 419.06 s (n=36) |
+| [Claude Sonnet 5.5](docs/run-records.md#sonnet-oct) | Cloud | Claude Code (version -; host) | 12/12 | - | - | - | 161.79 s (n=12) |
 
-### v1 comparison: isolated Claude Code runs
+- **Timing:** arithmetic mean of recorded `duration_seconds` per attempt, including failed and infrastructure attempts; `n` is the number with measured time. It is not stage elapsed time or throughput. 2-node Flash and Sonnet average only their 12-attempt sequential batches; the other measured rows average 36 attempts.
+- **2-node Flash:** starts 2026-12-18 UTC. Its [2x and 4x batches](docs/run-records.md#office-deepseek-opencode-parallel-dec) have only four attempts each and cannot fill `/12` columns or a `/36` total. No scaling or extrapolation is applied.
+- **Vision:** starts 2026-12-20 UTC. Only run IDs ending in `-r2` are included (35 passes, one graded failure); the earlier 36 `agent_start_failed` attempts are a separate batch. Requested and actual response model: `deepseek-v4-flash-vision-exp`. Phase means (1x / 2x / 4x) are 673.10 / 854.17 / 1401.95 s. These are code-agent cases, not a separate image-input evaluation.
+- **1-node:** Flash starts 2026-12-19 UTC; its [parallel records](docs/run-records.md#home-deepseek-opencode-parallel-dec) complete the 36 attempts. Qwen4 starts 2026-12-19 UTC, uses NVFP4 and arm64 images that differ from the 2-node images. *Qwen4 has one ungraded infrastructure error at 2x and one graded failure at 4x: graded counts are 12 / 11 / 12, 35 total; the table retains fixed attempt denominators. Its cache-read tokens are unmeasured.
+- **Flash Next:** starts 2026-12-20 UTC; FP4, TensorFold, native arm64. *Graded counts are 8 / 0 / 0 (8 total); ungraded infrastructure errors are 4 / 12 / 12 (28 total), retained in the fixed attempt denominators. All 8 graded attempts passed; the 0/12 cells do not mean 12 graded failures. Phase means are 1029.74 / 138.35 / 89.09 s, including infrastructure attempts. Of the 28 `budget_metrics_missing` attempts, 27 ended with provider `NoRoom` errors; one completed but had incomplete egress metrics. These times are not normal model response speeds. Requested model: `qwen3.8-flash-next-fp4`; actual response model matches in the 8 graded records and is unrecorded in the other 28. Cache-read tokens are measured in 8 attempts and missing in 28. Saved launcher hashes were checked; the OpenCode Dockerfile is not pinned in the manifests. Historical results below are separate.
+- **Conditions and provenance:** OpenCode runs use isolated candidate containers (4 CPU, 8 GiB), a 3,600 s wall budget, 128,000 output tokens, 200 model-emitted tool calls and 200 upstream requests per attempt; grading timeout is 1,800 s. Saved OpenCode Dockerfile provenance is incomplete. Sonnet is an October 2026 cloud-model run using Claude Code on the host, with client version and saved launcher unavailable. Tool permissions, isolation, image IDs, cache and execution conditions are not established as equivalent across all rows. These limitations remain visible rather than suppressing measured results; per-attempt values, UTC dates and manifest SHA-256 hashes are in the linked archive.
 
-Both configurations used Claude Code 2.1.293 in the isolated sandbox launcher, with three attempts per case, run sequentially and alternating between the two models. The agent containers were limited to 4 CPUs and 8 GiB of memory. The budgets were 3,600 s of wall-clock time, 128,000 output tokens, 200 tool calls (counted as model-emitted calls), and 200 upstream requests. For each case, the candidate image ID, inputs, egress and grading image IDs, and grading tests were identical for both configurations. Each attempt recorded the requested model as its response model. The models were served by the hosted Anthropic API.
+### Reference results
 
-Each case column and the total column show passed attempts / graded attempts.
+Historical configurations with actual repository records are kept separately. These totals use their original denominators, not the main table's `/36`; client versions are unrecorded. Hardware node counts are not inferred.
 
-| Model configuration | Client | Start date (UTC) | ALG-001 | ALG-002 | INT-001 | FEAT-001 | Total | Records |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Claude Sonnet 5.5 (response model `claude-sonnet-5-5`) | Claude Code 2.1.293 | 2026-12-17 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [sonnet-isolated-dec](docs/run-records.md#sonnet-isolated-dec) |
-| Claude Haiku 5.5 (response model `claude-haiku-5-5`) | Claude Code 2.1.293 | 2026-12-17 | 3/3 | 3/3 | 3/3 | 3/3 | 12/12 | [haiku-isolated-dec](docs/run-records.md#haiku-isolated-dec) |
+| Model / configuration | Client | Recorded passes / attempts | Record (UTC) |
+| --- | --- | ---: | --- |
+| Ornith 1.5 35B-A3B (NVFP4) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-oct) |
+| Ornith 1.5 35B-A3B (NVFP4, 128K) | Claude Code (Docker) | 7/12 | [2026-10](docs/run-records.md#ornith-128k-oct) |
+| Ornith 1.5 122B (EXL3) | Claude Code (Docker) | 9/12 | [2026-10](docs/run-records.md#ornith-122b-oct) |
+| Qwen3.8 Flash Next (FP4) | Claude Code (Docker) | 11/12 | [2026-10](docs/run-records.md#qwen38-oct) |
+| Claude Haiku 5.5 | Claude Code (host) | 12/12 | [2026-10](docs/run-records.md#haiku-oct) |
+| DeepSeek V4.1 Flash 1214 (1-bit, 32K) | Claude Code (Docker) | 0/4 | [2026-12-16](docs/run-records.md#deepseek-1bit-32k) |
 
-### Other recorded runs
-
-The following runs are kept only in the run records archive, because they do not meet the comparison-table requirements above.
-
-- [Office DeepSeek-V4.1-Flash-1214 with OpenCode 2.5.1, v1 cases](docs/run-records.md#office-deepseek-opencode-dec): 12 of 12 attempts passed, starting 2026-12-18 (UTC). Its candidate image IDs differ from the Claude Code runs, the saved run copies do not include the OpenCode agent Dockerfile, and no second OpenCode configuration with matching conditions is recorded.
-- [Draft v2 Python preview](docs/run-records.md#v2-python-preview-dec): six draft cases, starting 2026-12-18 (UTC). This is a different case set with local private-verifier grading, so it is not comparable with the v1 table.
-- [December 2026 DGX Spark runs](docs/run-records.md#ornith-dec) with Claude Code in Docker, one attempt per case.
-
-When adding a benchmark case, run it on the other active models under the same settings. Gradually archive older models and retain their results.
+When adding a benchmark case, run it on the other active models under the same settings. Retain older records in the archive.
 
 ## Cases
 

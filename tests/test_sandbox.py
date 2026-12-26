@@ -573,7 +573,7 @@ class RunSandboxTests(RunSandboxCase):
         self.run_it([result()])
         for kind, argv, kw in self.events:
             if kind == "docker" and argv in TEARDOWN:
-                self.assertEqual(kw.get("timeout"), 10, argv)
+                self.assertEqual(kw.get("timeout"), 30, argv)
 
     def test_logs_are_polled_until_ready(self):
         self.logs = ["", "starting\n", "ready 18888\n"]
@@ -717,6 +717,64 @@ class RunSandboxTests(RunSandboxCase):
         for text in (recorded, self.out.getvalue(), self.usage.read_text()):
             self.assertNotIn(KEY_TEXT, text)
         self.assertIn(str(self.key), recorded)
+
+
+class EgressStopFailureTests(RunSandboxCase):
+    """``docker stop`` can fail or time out when teardown is congested."""
+
+    STOP = ["docker", "stop", "--time", "2", NAMES["egress"]]
+    KILL = ["docker", "kill", NAMES["egress"]]
+    LOGS = ["docker", "logs", NAMES["egress"]]
+    ATTEMPTS = ("messages metrics started\nmessages tool observed\n"
+                "messages metrics 1 0 70 120 claude-served\n")
+    TOTAL = "egress attempts 1\n"
+    FAILURES = (1, subprocess.TimeoutExpired("docker", 10), OSError("docker"))
+
+    def run_with(self, failures, logs=ATTEMPTS + TOTAL):
+        self.reset()
+        self.logs = ["ready 18888\n", logs]
+        self.docker_failures = failures
+        self.assertEqual(self.run_it([assistant(TOOL), result()]), 0)
+        self.assert_torn_down()
+        return self.usage_doc()
+
+    def after_agent(self):
+        seq = self.seq()
+        start = [kind for kind, _ in seq].index("popen") + 1
+        return [argv for _, argv in seq[start:-len(TEARDOWN)]]
+
+    def test_successful_stop_does_not_kill(self):
+        usage = self.run_with({})
+        self.assertEqual(self.after_agent(), [self.STOP, self.LOGS])
+        (kw,) = [kw for _, argv, kw in self.events if argv == self.STOP]
+        self.assertEqual(kw.get("timeout"), 30)
+        self.assertEqual((usage["tool_calls"], usage["output_tokens"]), (1, 70))
+
+    def test_failed_stop_then_successful_kill_recovers_metrics(self):
+        for outcome in self.FAILURES:
+            with self.subTest(outcome=outcome):
+                usage = self.run_with({("docker", "stop"): outcome})
+                self.assertEqual(self.after_agent(), [self.STOP, self.KILL, self.LOGS])
+                self.assertEqual((usage["tool_calls"], usage["output_tokens"], usage["input_tokens"]),
+                                 (1, 70, 120))
+                (kw,) = [kw for _, argv, kw in self.events if argv == self.KILL]
+                self.assertEqual(kw.get("timeout"), 30)
+
+    def test_unconfirmed_stop_does_not_read_logs(self):
+        for outcome in self.FAILURES:
+            with self.subTest(outcome=outcome):
+                usage = self.run_with({("docker", "stop"): 1, ("docker", "kill"): outcome})
+                self.assertEqual(self.after_agent(), [self.STOP, self.KILL])
+                self.assertEqual(usage["egress_responses"], [])
+                self.assertEqual((usage["tool_calls"], usage["output_tokens"], usage["input_tokens"]),
+                                 (None, None, None))
+
+    def test_killed_egress_without_attempt_total_stays_incomplete(self):
+        usage = self.run_with({("docker", "stop"): 1}, logs=self.ATTEMPTS)
+        self.assertEqual(self.after_agent(), [self.STOP, self.KILL, self.LOGS])
+        self.assertEqual((usage["tool_calls"], usage["output_tokens"], usage["input_tokens"]),
+                         (None, None, None))
+        self.assertEqual((usage["tool_calls_observed"], usage["output_tokens_observed"]), (1, 70))
 
 
 class SignalTests(RunSandboxCase):

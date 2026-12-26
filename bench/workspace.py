@@ -7,6 +7,7 @@ functions and stay side effect free apart from the files read or written.
 """
 import difflib
 import hashlib
+import io
 import os
 import shutil
 import stat
@@ -218,6 +219,14 @@ def _oversize(path) -> bool:
         return False
 
 
+def _lf_lines(text):
+    """Lines of ``text`` with their endings, ended by LF only, as diff(1) does.
+
+    ``str.splitlines`` also breaks at CR, FF, U+2028 and others.
+    """
+    return io.StringIO(text, newline="\n").readlines()
+
+
 def _diff_lines(old_lines, new_lines, fromfile, tofile):
     out = []
     for line in difflib.unified_diff(old_lines, new_lines, fromfile, tofile):
@@ -251,7 +260,7 @@ def make_patch(base_root, workspace, changes) -> str:
             if not _valid_utf8(_read_bytes(workspace / path)):
                 out.append("Binary files /dev/null and b/%s differ\n" % path)
                 continue
-            new_lines = _read_bytes(workspace / path).decode("utf-8").splitlines(keepends=True)
+            new_lines = _lf_lines(_read_bytes(workspace / path).decode("utf-8"))
             out.extend(_diff_lines([], new_lines, "/dev/null", "b/" + path))
         elif path in deleted:
             if _oversize(base_root / path):
@@ -261,7 +270,7 @@ def make_patch(base_root, workspace, changes) -> str:
             if not _valid_utf8(old_bytes):
                 out.append("Binary files a/%s and /dev/null differ\n" % path)
                 continue
-            old_lines = old_bytes.decode("utf-8").splitlines(keepends=True)
+            old_lines = _lf_lines(old_bytes.decode("utf-8"))
             out.extend(_diff_lines(old_lines, [], "a/" + path, "/dev/null"))
         else:
             if _nonregular(workspace / path):
@@ -274,8 +283,8 @@ def make_patch(base_root, workspace, changes) -> str:
             if not _valid_utf8(old_bytes) or not _valid_utf8(new_bytes):
                 out.append("Binary files a/%s and b/%s differ\n" % (path, path))
                 continue
-            old_lines = old_bytes.decode("utf-8").splitlines(keepends=True)
-            new_lines = new_bytes.decode("utf-8").splitlines(keepends=True)
+            old_lines = _lf_lines(old_bytes.decode("utf-8"))
+            new_lines = _lf_lines(new_bytes.decode("utf-8"))
             out.extend(_diff_lines(old_lines, new_lines, "a/" + path, "b/" + path))
     return "".join(out)
 

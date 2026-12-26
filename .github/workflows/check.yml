@@ -16,6 +16,11 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install pytest==9.1.0
+          .venv/bin/python -m pytest -q tests/pytest/test_compare_baselines.py
       - run: python3 -m bench.catalog cases/catalog.json
-      - run: python3 -c "import ast, pathlib; [ast.parse(p.read_text()) for root in ('bench', 'tests') for p in pathlib.Path(root).rglob('*.py')]"
+      - run: python3 -c "import ast, pathlib; [ast.parse(p.read_text()) for root in ('bench', 'scripts', 'tests') for p in pathlib.Path(root).rglob('*.py')]"
+      - run: python3 -m json.tool schemas/baseline-snapshot-v1.schema.json > /dev/null
       - run: git diff --check HEAD^ HEAD

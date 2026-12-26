@@ -48,7 +48,7 @@ agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m
           "--model", "gpt-6.2-sol", "--reasoning-effort", "xhigh", "--max-requests", "200"]}
 ```
 
-各ケースの catalog 固定採点 image を `BASE_IMAGE` に指定して [Codex 用 Dockerfile](../cases/env/agent-codex/Dockerfile) をビルドする。公式 Linux x86-64 CLI 0.174.0 の tarball は SHA-256 で検証する。実行前にローカルの image ID を解決し、ネットワークなしで `--version` を確認する。再現用に実行 image の tar も非公開で保管する。クライアント間の比較では Codex 用 Dockerfile の `BASE_IMAGE` に同じケースの Claude Code 用 image を指定して両 CLI 入りの image を作り、両構成でその同一 image ID を使う。採点用の CPU・メモリ・入力・image は catalog に合わせる。
+各ケースの catalog 固定採点 image を `BASE_IMAGE` に指定して [Codex 用 Dockerfile](../cases/env/agent-codex/Dockerfile) をビルドする。公式 Linux amd64 / arm64 CLI 0.174.0 の tarball は SHA-256 で検証する。実行前にローカルの image ID を解決し、ネットワークなしで `--version` を確認する。再現用に実行 image の tar も非公開で保管する。クライアント間の比較では Codex 用 Dockerfile の `BASE_IMAGE` に同じケースの Claude Code 用 image を指定して両 CLI 入りの image を作り、両構成でその同一 image ID を使う。採点用の CPU・メモリ・入力・image は catalog に合わせる。
 
 Codex は HTTP/SSE の Responses カスタムプロバイダーを使う。候補では無承認でツールを実行できるようにし、ファイル・通信の境界は外側の Docker が適用する。候補は非 root・capability なしで、tmpfs の新規 `CODEX_HOME` とダミーの bearer だけを持つ。web search・プラグイン・サブエージェントを無効にする。Sol は CLI 既定の Code Mode を使う。egress は内部ネットワークのアドレスで待ち受け、固定モデルの `POST https://api.openai.com/v1/responses` を中継する。モデルと `reasoning.effort` を設定値に照合する。推論強度を省略した場合は `medium` を CLI・中継・記録に明示する。ヘッダーを組み直し、`store: false` を指定する。上流の認証先は固定し、リダイレクトを拒否する。HTTP エラーはステータスだけを伝え、SSE の `response.failed` と `error` は固定のエラーコードと文言に置き換える。SSE はフレーム単位で確認し、上限は 8 MiB とする。
 
@@ -136,7 +136,7 @@ OpenCode 2.5.1 を含む候補イメージを指定し、保存ランチャー�
 に合わせ、`update: "disable"` と `permissions` の順序付き rule 配列を生成する。
 最後に一致する権限が適用されるため、全拒否の後に shell/read/edit/glob/grep/todowrite と
 一時ディレクトリへのアクセスを許可する。Web取得・検索、MCP、subagent、未知のツールは拒否する。
-`policies` でも provider とツールの許可リストを固定する。`autoupdate`、`permission`、
+`policies` は v2.5.1 実機で deny-overrides により `bench/*` を遮断するため使用せず、権限と内部ネットワーク隔離・egress 検査で制御し、`plugins: ["-opencode.tools"]` で組み込み `opencode.tools` プラグイン（`opencode_worktree_remove` など）を無効化する。`autoupdate`、`permission`、
 `enabled_providers` は使用しない。
 
 main と同じ共有リクエスト上限・内部ネットワーク・保存ソース・撤去確認を使用する。
@@ -145,3 +145,5 @@ egress の Chat Completions 経路はモデル、入力種別、ツールとパ�
 usage は現在の **schema v4 / source=transcript+egress** として保存する（旧 v1/v2 に下げない）。
 ストリームの終了・usage・全試行の対応を確認できない場合は、transcript の自己申告で補完せず、
 採点を停止する。エンドポイントが使用量を返さない構成も採点対象にできない。
+
+独立したLinux amd64 / arm64ホストでのキャッシュ移送・ネイティブ構築・専用catalog生成は[ポータブルホスト手順](portable-host.md)を参照。
