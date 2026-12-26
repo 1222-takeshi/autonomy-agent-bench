@@ -555,11 +555,15 @@ def saved_launcher(directory):
 def _snapshot_sources(directory, source_root=None):
     if source_root is None:
         source_root = Path(__file__).resolve().parent.parent
+    # 以前の保存版には無いため、再実行元に無ければ記録を省く。
+    optional = "cases/env/agent-opencode/Dockerfile"
     sources = ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
-               "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
+               "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile", optional)
     checksums = {}
     for relative in sources:
         source = source_root / relative
+        if relative == optional and not source.exists():
+            continue
         content = source.read_bytes()
         saved = Path("sandbox") / relative
         dest = directory / saved

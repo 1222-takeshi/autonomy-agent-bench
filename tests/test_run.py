@@ -428,7 +428,8 @@ class CliOutcomes(RunnerCase):
         repo = self.tmp / "checkout"
         source = Path(run.sandbox_launcher.__file__).resolve()
         for filename in ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
-                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile",
+                         "cases/env/agent-opencode/Dockerfile"):
             dest = repo / filename
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source.parent.parent / filename, dest)
@@ -444,6 +445,22 @@ class CliOutcomes(RunnerCase):
                                     capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Isolate a model run", result.stdout)
+
+    def test_snapshot_without_opencode_dockerfile_can_still_be_reused(self):
+        # OpenCode Dockerfile を保存していなかった記録からの再実行。
+        repo = Path(run.sandbox_launcher.__file__).resolve().parents[1]
+        old = self.tmp / "old-snapshot"
+        for filename in ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
+                         "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile"):
+            dest = old / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repo / filename, dest)
+        checksums = run.sandbox_launcher._snapshot_sources(self.tmp / "retry", old)
+        self.assertNotIn("sandbox/cases/env/agent-opencode/Dockerfile", checksums)
+        self.assertIn("sandbox/cases/env/agent-codex/Dockerfile", checksums)
+        (old / "bench/opencode.py").unlink()
+        with self.assertRaises(FileNotFoundError):
+            run.sandbox_launcher._snapshot_sources(self.tmp / "broken", old)
 
     def test_rerun_uses_the_launcher_saved_by_the_original_attempt(self):
         repo = Path(run.sandbox_launcher.__file__).resolve().parents[1]
