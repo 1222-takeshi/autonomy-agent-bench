@@ -110,10 +110,11 @@ segment_clearance_m は geometry の per_segment。
 重複なし、順序固定。reasons が空のときだけ feasible=True。
 実数比較は Python の `math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-8)` と同じ判定、すなわち `|actual-expected| <= max(1e-8, 1e-8*max(|actual|,|expected|))`。時刻・採否・順序・構造・None・理由などの離散値は厳密一致。
 
-## 参照性能要件
+## 参考性能値（非採点）
 
 300区間 × 40障害物、`rk4_substeps=4` の参照入力で、`run(data)` 全体を
-単一実行の wall time で計測し、1.0秒未満を要件とする。複数回の平均や最速値では判定しない。
+単一実行の wall time で計測した参考値は 1.0秒未満。
+この値は現在は合否に使わない（非採点）。基準CPUと時間予算をownerが定めるまで参考値とする。
 
 ## 公開コマンド
 

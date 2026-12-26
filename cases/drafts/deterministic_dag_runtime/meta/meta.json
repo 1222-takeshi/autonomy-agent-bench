@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "id": "deterministic_dag_runtime",
-  "proposed_v3_id": "INT-005",
+  "proposed_v3_id": "INT-007",
   "status": "draft_prototype",
   "source_kind": "candidate",
   "source": {
@@ -10,7 +10,7 @@
   "ready_status": "not ready; owner decision required",
   "track": "integration_debug",
   "category": "deterministic_concurrency",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "synthetic_only": true,
   "real_world_claim": "none",
   "provenance": "Fully synthetic; authored specification and deterministic public generator; no upstream bug attribution.",

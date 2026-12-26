@@ -1,4 +1,4 @@
-# MRM failsafe supervisor（INT-004候補）
+# MRM failsafe supervisor（INT-006候補）
 
 `supervisor.run(data)`を実装する。編集可能は `starter/watchdog.py`,
 `starter/latch.py`, `starter/supervisor.py` の3つ。他は読み取り専用。
@@ -137,8 +137,9 @@ channel辞書のid集合はconfigと厳密一致。
 
 CPython 3.10+、標準ライブラリのみ。ネットワーク・スレッド・実時刻は禁止。
 実数比較は Python の `math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10)` と同じ判定、すなわち `|actual-expected| <= max(1e-8, 1e-10*max(|actual|,|expected|))`。trace・snapshot 内の speed cap などの実数値にもこの判定を適用し、整数・構造・trace の順序などの離散値は厳密一致。
-性能の参照上限は32channel・2000eventの大規模入力で、
-採点側で測る単発実行の実経過時間1.0秒未満とする。
+性能の参考値は32channel・2000eventの大規模入力で、
+単発実行の実経過時間1.0秒未満。
+この値は現在は合否に使わない（非採点）。基準CPUと時間予算をownerが定めるまで参考値とする。
 
 ```text
 python3 -B starter/test_smoke.py

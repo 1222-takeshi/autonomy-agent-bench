@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "id": "se2_delayed_ekf_fusion",
-  "proposed_v3_id": "ALG-005",
+  "proposed_v3_id": "ALG-007",
   "title": "遅着SE(2) EKF融合",
   "status": "draft_prototype",
   "source_kind": "candidate",
@@ -11,7 +11,7 @@
   "ready_status": "not ready; owner decision required",
   "track": "feature_implementation",
   "category": "localization/perception",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "synthetic_only": true,
   "real_world_claim": "none",
   "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",

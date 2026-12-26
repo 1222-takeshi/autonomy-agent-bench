@@ -1,4 +1,5 @@
 """入力検証用の汎用部品。読み取り専用。"""
+from fractions import Fraction
 import math
 import re
 
@@ -40,3 +41,9 @@ def vector(value, length, low=-10**6, high=10**6):
     for item in value:
         real(item, low, high)
     return value
+
+
+def accel_cost(speeds, dt):
+    """開始速度を含む速度列の abs(v1-v0)/dt の和を、丸めなしの有理数で返す。"""
+    total = sum((abs(Fraction(v1) - Fraction(v0)) for v0, v1 in zip(speeds, speeds[1:])), Fraction(0))
+    return total / Fraction(dt)

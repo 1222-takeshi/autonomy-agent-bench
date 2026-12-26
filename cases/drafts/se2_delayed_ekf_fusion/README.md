@@ -1,4 +1,4 @@
-# 遅着SE(2) EKF融合（ALG-005候補）
+# 遅着SE(2) EKF融合（ALG-007候補）
 
 `replay.run(data) -> dict` を実装する。編集可能は `starter/geometry.py`,
 `starter/ekf.py`, `starter/replay.py` の3つ。他は読み取り専用。
@@ -112,6 +112,7 @@ python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.jso
 smokeは未実装でも成功するimport/interface確認のみ。samplesのscenarios各要素をrunへ渡す。
 生成器VERSION=1.0.0、32bit LCGでseedの下位32bitを使用。正解出力は含まない。
 実数比較は Python の `math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10)` と同じ判定、すなわち `|actual-expected| <= max(1e-8, 1e-10*max(|actual|,|expected|))`。時刻・採否・順序・構造・None・理由などの離散値は厳密一致。
-性能の参照上限は400イベント・window最大20イベントの大規模入力で、
-採点側で測る単発実行の実経過時間1.0秒未満とする。
+性能の参考値は400イベント・window最大20イベントの大規模入力で、
+単発実行の実経過時間1.0秒未満。
+この値は現在は合否に使わない（非採点）。基準CPUと時間予算をownerが定めるまで参考値とする。
 実行予算・pass line・ready昇格はowner判断待ち。合成モデルでセンサ関連付けは扱わない。

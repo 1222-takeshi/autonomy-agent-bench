@@ -83,10 +83,14 @@ Hまでの経路について次のtupleを辞書式最小化する。
 `(max(0,goal_s-final_s), lane_change_count, sum_abs_accel_cost,
 sum_lane_deviation, action_sequence)`。
 第1項は最終到達不足距離で、到達時間の早さは評価しない。
-加速度costは各ステップabs(v1-v0)/dtの和。
+加速度costは各ステップabs(v1-v0)/dtの和を、入力値（binary floatはその厳密な値）から
+丸めなしの有理数（`fractions.Fraction`）で計算する。加算順序で最適解は変わらない。
+採点側も同じ定義で、公開の`starter/checks.py`の`accel_cost(speeds, dt)`を使える。
+metricsのsum_abs_accel_costは、この厳密値を最後に一度だけfloatへ変換した値。
 lane_deviationは各次状態abs(lane-target_lane)の和（初期点を含めない）。
 action_sequenceは各ステップの(lane,v_idx)を時系列に並べたtuple。
-目的関数の比較にepsilonは加えず、入力から計算したPython floatを直接比較する。
+目的関数の比較にepsilonは加えない。加速度costは上記の有理数のまま比較し、
+他の項は整数と、整数final_sから一意に定まる到達不足距離を直接比較する。
 同じ(step,s_idx,lane,v_idx,cooldown)へ至る経路は後半4項で最良のprefixのみ保持できる。
 有限DP等を用い、全経路の列挙は避ける。
 
@@ -102,8 +106,9 @@ H=0でも初期点の安全性が必要。辞書の追加キーは返さない�
 
 CPython 3.10+、標準ライブラリのみ。ネットワーク・スレッド・実時刻は禁止。
 実数比較は Python の `math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10)` と同じ判定、すなわち `|actual-expected| <= max(1e-8, 1e-10*max(|actual|,|expected|))`。時刻・採否・順序・構造・None・理由などの離散値は厳密一致。
-性能の参照上限はH=10、3車線、速度4種、s_max=80の大規模入力で、
-採点側で測る単発実行の実経過時間1.0秒未満とする。
+性能の参考値はH=10、3車線、速度4種、s_max=80の大規模入力で、
+単発実行の実経過時間1.0秒未満。
+この値は現在は合否に使わない（非採点）。基準CPUと時間予算をownerが定めるまで参考値とする。
 
 ```text
 python3 -B starter/test_smoke.py

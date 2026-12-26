@@ -11,7 +11,7 @@
   "ready_status": "not ready; owner decision required",
   "track": "feature_implementation",
   "category": "constrained_planning",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "synthetic_only": true,
   "real_world_claim": "none",
   "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
@@ -71,7 +71,7 @@
     ],
     "held_out": "private; same generator"
   },
-  "tolerance_policy": "math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10); squared collision slack 1e-12; grid tolerance 1e-9; objective comparisons exact",
+  "tolerance_policy": "math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10); squared collision slack 1e-12; grid tolerance 1e-9; objective comparisons exact, accel cost as unrounded rationals",
   "budgets": "owner decision required",
   "pass_lines": null,
   "limitations": [
@@ -80,7 +80,7 @@
     "ready昇格、実行予算、ID確定はowner判断待ち。"
   ],
   "file_sha256": {
-    "starter/checks.py": "0687b142df9f757c3dbb535178ce3daa8e5df9a3b379a918177a57651395d0ac",
+    "starter/checks.py": "178c9c585a23443f0013e2c896a19148df58925d174b55aafb04dc3e8bfdec3c",
     "starter/test_smoke.py": "6332de2c883b3d776dda722041462bf9fd1f12d129a80f77aa4735cd65c57a7e",
     "generator/generate.py": "2ac562286ddc67e2c1453839251c73da61e5235106b1e8681f11cc64d4da7f8e"
   }

@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "id": "mrm_failsafe_supervisor",
-  "proposed_v3_id": "INT-004",
+  "proposed_v3_id": "INT-006",
   "title": "MRM failsafe supervisor",
   "status": "draft_prototype",
   "source_kind": "candidate",
@@ -11,7 +11,7 @@
   "ready_status": "not ready; owner decision required",
   "track": "integration_debug",
   "category": "state_machine",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "synthetic_only": true,
   "real_world_claim": "none",
   "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",

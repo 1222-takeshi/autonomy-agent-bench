@@ -1,7 +1,11 @@
 """v3高難度Python draftの公開素材だけを検査する。"""
 import ast
+from fractions import Fraction
+import functools
 import hashlib
+import importlib.util
 import json
+import operator
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import subprocess
@@ -12,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ABSOLUTE_PATH = re.compile(r"(?<![\w:/])/(?:[\w.-]+/)+[\w.-]*|(?<![\w])[A-Za-z]:[\\/]")
 
 TOPICS = {
-    "se2_delayed_ekf_fusion": "ALG-005",
+    "se2_delayed_ekf_fusion": "ALG-007",
     "spatiotemporal_corridor_planner": "FEAT-004",
-    "mrm_failsafe_supervisor": "INT-004",
-    "deterministic_dag_runtime": "INT-005",
+    "mrm_failsafe_supervisor": "INT-006",
+    "deterministic_dag_runtime": "INT-007",
     "articulated_clearance_profiler": "ALG-006",
 }
 
@@ -43,6 +47,20 @@ class V3HardDraftTests(unittest.TestCase):
                     self.assertTrue((case / relative).is_file(), relative)
                 for relative, expected in meta["file_sha256"].items():
                     self.assertEqual(hashlib.sha256((case / relative).read_bytes()).hexdigest(), expected)
+
+    def test_planner_accel_cost_does_not_depend_on_summation_order(self):
+        path = ROOT / "cases/drafts/spatiotemporal_corridor_planner/starter/checks.py"
+        spec = importlib.util.spec_from_file_location("corridor_checks", path)
+        checks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checks)
+
+        speeds = [0.0, 0.1, 0.3, 0.8]
+        steps = [b - a for a, b in zip(speeds, speeds[1:])]
+        self.assertNotEqual(functools.reduce(operator.add, steps), functools.reduce(operator.add, steps[::-1]))
+        self.assertEqual(checks.accel_cost(speeds, 1.0), Fraction(0.8))
+        self.assertEqual(checks.accel_cost(speeds, 1.0), checks.accel_cost([0.0, 0.8], 1.0))
+        self.assertEqual(checks.accel_cost([2, 0, 1], 0.5), 6)
+        self.assertEqual(checks.accel_cost([1.5], 1.0), 0)
 
     def test_public_samples_regenerate_byte_identically(self):
         for topic in TOPICS:
