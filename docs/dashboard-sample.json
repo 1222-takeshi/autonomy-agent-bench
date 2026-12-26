@@ -1,0 +1,10 @@
+[
+  {"case_id":"ALG-001","agent":"sample-a","client":"example-client","client_version":"1.0","model":"Atlas Mini","response_model":"Atlas Mini","runs":3,"pass":3,"scored":3,"median_minutes":0.8,"median_input_tokens":18000,"median_output_tokens":1200},
+  {"case_id":"ALG-002","agent":"sample-a","client":"example-client","client_version":"1.0","model":"Atlas Mini","response_model":"Atlas Mini","runs":3,"pass":2,"scored":3,"median_minutes":1.2,"median_input_tokens":21000,"median_output_tokens":1700},
+  {"case_id":"INT-001","agent":"sample-a","client":"example-client","client_version":"1.0","model":"Atlas Mini","response_model":"Atlas Mini","runs":3,"pass":1,"scored":2,"median_minutes":1.8,"median_input_tokens":30000,"median_output_tokens":2400},
+  {"case_id":"FEAT-001","agent":"sample-a","client":"example-client","client_version":"1.0","model":"Atlas Mini","response_model":"Atlas Mini","runs":3,"pass":2,"scored":3,"median_minutes":1.4,"median_input_tokens":27000,"median_output_tokens":3100},
+  {"case_id":"ALG-001","agent":"sample-b","client":"example-client","client_version":"1.0","model":"Cedar Pro","response_model":"Cedar Pro","runs":3,"pass":2,"scored":3,"median_minutes":1.1,"median_input_tokens":23000,"median_output_tokens":1400},
+  {"case_id":"ALG-002","agent":"sample-b","client":"example-client","client_version":"1.0","model":"Cedar Pro","response_model":"Cedar Pro","runs":3,"pass":2,"scored":3,"median_minutes":1.5,"median_input_tokens":27000,"median_output_tokens":2200},
+  {"case_id":"INT-001","agent":"sample-b","client":"example-client","client_version":"1.0","model":"Cedar Pro","response_model":"Cedar Pro","runs":3,"pass":3,"scored":3,"median_minutes":2.3,"median_input_tokens":32000,"median_output_tokens":2900},
+  {"case_id":"FEAT-001","agent":"sample-b","client":"example-client","client_version":"1.0","model":"Cedar Pro","response_model":"Cedar Pro","runs":3,"pass":3,"scored":3,"median_minutes":1.9,"median_input_tokens":30000,"median_output_tokens":3100}
+]

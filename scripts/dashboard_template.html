@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Autonomy Benchmark Dashboard</title>
+<style>
+:root {
+  color-scheme: light; --ink: #17282c; --muted: #4e6062; --accent: #087568;
+  --paper: #f4f5ef; --panel: #fff; --line: #d9e2dd;
+  font-family: system-ui, sans-serif; color: var(--ink); background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.5; }
+.shell { width: min(100% - 3rem, 77rem); margin-inline: auto; }
+header { background: #133b3b; color: #fff; padding: 2.8rem 0 2.2rem; border-bottom: 4px solid #67b9a4; }
+h1, h2 { font-family: Georgia, serif; letter-spacing: -.035em; line-height: 1.1; }
+h1 { font-size: clamp(2.25rem, 5vw, 4rem); font-weight: 500; margin: 0; }
+.source-note { margin: .8rem 0 0; color: #d3e7e1; overflow-wrap: anywhere; }
+main { padding: 2rem 0 3rem; }
+section + section { margin-top: 2rem; }
+h2 { margin: 0 0 .8rem; font-size: 1.9rem; font-weight: 600; }
+h3 { margin: 0 0 .5rem; font-size: .98rem; }
+.table-wrap, .radar, .bars, details, .empty { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; font-variant-numeric: tabular-nums; text-align: left; }
+th, td { padding: .9rem 1rem; vertical-align: top; }
+thead th { font-size: .78rem; color: #315653; background: #eaf1eb; white-space: nowrap; }
+tbody tr + tr { border-top: 1px solid var(--line); }
+tbody th, tbody td { overflow-wrap: anywhere; }
+tbody td:nth-child(2) { min-width: 7rem; }
+tbody td:nth-child(n+3) { white-space: nowrap; }
+.table-hint { display: none; }
+small { display: block; margin-top: .18rem; font-size: .76rem; color: var(--muted); font-weight: 400; }
+.charts { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.radar { display: grid; align-content: center; min-height: 13rem; padding: .5rem; }
+svg { display: block; width: 100%; height: auto; }
+svg text { fill: var(--ink); font-size: 13px; dominant-baseline: middle; }
+.radar-grid { fill: none; stroke: #bccdc8; }
+.radar-series { fill: var(--series); fill-opacity: .14; stroke: var(--series); stroke-width: 2; }
+.chart-note { margin: .4rem .6rem .6rem; color: var(--muted); font-size: .8rem; }
+.bars { padding: 0 1rem; }
+.category { padding: 1rem 0; overflow-wrap: anywhere; }
+.category + .category { border-top: 1px solid var(--line); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .22rem .5rem; margin-top: .55rem; font-size: .78rem; }
+li > span:first-child::before { content: ""; display: inline-block; width: .65em; height: .65em; margin-right: .4em; border-radius: 50%; background: var(--series); }
+.value { font-variant-numeric: tabular-nums; color: var(--muted); }
+meter { grid-column: 1 / -1; display: block; width: 100%; height: .55rem; appearance: none; background: #e7eeea; border-radius: .2rem; }
+meter::-webkit-meter-bar { background: #e7eeea; border: 0; }
+meter::-webkit-meter-optimum-value { background: var(--series); }
+meter::-moz-meter-bar { background: var(--series); }
+details { margin-top: 1rem; padding: .8rem 1rem; font-size: .86rem; }
+summary { cursor: pointer; font-weight: 650; }
+details p { color: var(--muted); max-width: 75ch; }
+.empty { padding: 1rem; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 52rem) { .charts { grid-template-columns: 1fr; } }
+@media (max-width: 34rem) {
+  .shell { width: calc(100% - 1.5rem); }
+  th, td { padding-inline: .65rem; }
+  .table-hint { display: block; color: var(--muted); margin: .35rem 0 0; font-size: .78rem; }
+  svg text { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<header><div class="shell">
+  <h1>Autonomy Benchmark Dashboard</h1>
+  $note
+</div></header>
+<main class="shell">
+$content
+</main>
+</body>
+</html>
