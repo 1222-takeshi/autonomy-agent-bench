@@ -1,0 +1,87 @@
+{
+  "schema_version": "1",
+  "id": "spatiotemporal_corridor_planner",
+  "proposed_v3_id": "FEAT-004",
+  "title": "時空間corridor最適計画",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "constrained_planning",
+  "version": "0.4.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/planner.py:run",
+  "editable_paths": [
+    "starter/collision.py",
+    "starter/kinematics.py",
+    "starter/planner.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "c34d358f11b3a407cd589146b016c42ec6fa5ce09ad8eb3196c9af917fc18cdc",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "ad8031d3cc9293316d7a77097532a39ad7098b4e75a089df21383f81f67b5a58",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10); squared collision slack 1e-12; grid tolerance 1e-9; objective comparisons exact, accel cost as unrounded rationals",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。",
+    "公開練習分布は全契約を網羅しない。",
+    "ready昇格、実行予算、ID確定はowner判断待ち。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "178c9c585a23443f0013e2c896a19148df58925d174b55aafb04dc3e8bfdec3c",
+    "starter/test_smoke.py": "6332de2c883b3d776dda722041462bf9fd1f12d129a80f77aa4735cd65c57a7e",
+    "generator/generate.py": "2ac562286ddc67e2c1453839251c73da61e5235106b1e8681f11cc64d4da7f8e"
+  }
+}

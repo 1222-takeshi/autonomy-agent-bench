@@ -1,0 +1,88 @@
+{
+  "schema_version": "1",
+  "id": "articulated_clearance_profiler",
+  "proposed_v3_id": "ALG-006",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "numerical_geometry",
+  "version": "0.4.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "Fully synthetic; authored specification and deterministic public generator; no upstream bug attribution.",
+  "authoring_note": "AI-assisted candidate draft; public starter contains interface stubs only. Owner review required.",
+  "language": "python3",
+  "runtime": {
+    "minimum_python": "3.10",
+    "allowed_libraries": "Python standard library only",
+    "deterministic": true
+  },
+  "dependencies": [],
+  "entry_point": "starter/profiler.py:run",
+  "editable_paths": [
+    "starter/articulated.py",
+    "starter/clearance.py",
+    "starter/profiler.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0 on unmodified starter; interface and shape only",
+    "generate_seed_7": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json",
+    "generate_seed_19": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "ea17de574743e6933fecb59add062562b6ade20cd871c15d40060ecd78fc941a",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "f4b556e19d21261f859d2bf16f2627a547d8647a44f8890310ec1bcea793069e",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "Not committed; owner-managed evaluation inputs are separate from public practice samples."
+  },
+  "tolerance_policy": "有限実数はmath.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-8)。構造・None・理由の順序は厳密一致。判定用許容値はREADME参照。",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "Fixed-heading continuous translation per RK4 microinterval plus endpoint poses; not exact continuously rotating arc sweep.",
+    "Deterministic jerk feasibility contraction; no global time-optimality or universal convergence guarantee.",
+    "Jackknife is checked at RK4 samples; no interior angle extremum search."
+  ],
+  "file_sha256": {
+    "starter/checks.py": "df5e5b27c5d17fc5dd43b78ad584abd25e0051c6fd8060b9bc503ad1340b8b46",
+    "starter/test_smoke.py": "08464893944024848f723707cddf834656d9c9202f413e334631121806f120e6",
+    "generator/generate.py": "a81ceef42b87c56b4e1e853971a4ee2b34e0a628ffb0277e63e85b9062b9c687"
+  }
+}

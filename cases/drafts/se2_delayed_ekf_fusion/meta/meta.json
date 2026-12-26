@@ -1,0 +1,87 @@
+{
+  "schema_version": "1",
+  "id": "se2_delayed_ekf_fusion",
+  "proposed_v3_id": "ALG-007",
+  "title": "遅着SE(2) EKF融合",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "localization/perception",
+  "version": "0.4.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/replay.py:run",
+  "editable_paths": [
+    "starter/geometry.py",
+    "starter/ekf.py",
+    "starter/replay.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "1d431fa112865d83a5f6d55b3ebf0b8c0cc680ffeed3fa2d7d96ee1b037172de",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "f4971f74f2e9bbe6730facf572ed53668a5879460c697f0575a31687d943482d",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "math.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10); angles [-pi,pi); gating slack 1e-12; PSD pivot tolerance per README",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。",
+    "公開練習分布は全契約を網羅しない。",
+    "ready昇格、実行予算、ID確定はowner判断待ち。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "0687b142df9f757c3dbb535178ce3daa8e5df9a3b379a918177a57651395d0ac",
+    "starter/test_smoke.py": "a576d343f648403b658181f08fe407d3821cdf6379f153a84ada25dbd8f1ad43",
+    "generator/generate.py": "acca1abfb3ab07df9fc7e772fd745fdf21027f772dec22ecb9b7c5fe6910feb6"
+  }
+}

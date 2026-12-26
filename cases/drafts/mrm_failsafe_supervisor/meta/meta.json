@@ -1,0 +1,87 @@
+{
+  "schema_version": "1",
+  "id": "mrm_failsafe_supervisor",
+  "proposed_v3_id": "INT-006",
+  "title": "MRM failsafe supervisor",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "integration_debug",
+  "category": "state_machine",
+  "version": "0.4.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/supervisor.py:run",
+  "editable_paths": [
+    "starter/watchdog.py",
+    "starter/latch.py",
+    "starter/supervisor.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "ab93722ff3ce6a5cc99247b154cce4ae5fa8d46a96f6316e0d808a4e87d48452",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "4fb95b6f2ef5d89c7cc7d7948a92ab2b64279a796578e77da2422b8185306ff1",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "整数・構造・trace順序は厳密一致。trace/snapshot内を含む実数はmath.isclose(actual, expected, abs_tol=1e-8, rel_tol=1e-10)。",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。",
+    "公開練習分布は全契約を網羅しない。",
+    "ready昇格、実行予算、ID確定はowner判断待ち。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "0687b142df9f757c3dbb535178ce3daa8e5df9a3b379a918177a57651395d0ac",
+    "starter/test_smoke.py": "6aa4f8962d32aa18a8e859fc68f1276622554ccf9867d136f828d31518d83e94",
+    "generator/generate.py": "934b684b64c16a484bece32576325ce3bcfa8b9ed263d32ac12cc0b8f5dee2a3"
+  }
+}
