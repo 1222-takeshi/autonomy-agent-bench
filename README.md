@@ -26,7 +26,7 @@ The owner's active models are shown together below. Each concurrency column cove
 
 ### Reference results
 
-Historical configurations with actual repository records are kept separately. These totals use their original denominators, not the main table's `/36`; client versions are unrecorded. Hardware node counts are not inferred. Node counts and measurement conditions for the four-case December runs are in the [December 2026 DGX Spark run records](docs/run-records.md#december-2026-dgx-spark-runs); those single-attempt runs do not enter the main comparison table.
+Historical configurations with actual repository records are kept separately. These totals use their original denominators, not the main table's `/36`; client versions are unrecorded, except for the December 2026 row, whose [run records](docs/run-records.md#december-2026-dgx-spark-runs) give Claude Code 2.1.293. Hardware node counts are not inferred. Node counts and measurement conditions for the four-case December runs are in the [December 2026 DGX Spark run records](docs/run-records.md#december-2026-dgx-spark-runs); those single-attempt runs do not enter the main comparison table.
 
 | Model / configuration | Client | Recorded passes / attempts | Record (UTC) |
 | --- | --- | ---: | --- |

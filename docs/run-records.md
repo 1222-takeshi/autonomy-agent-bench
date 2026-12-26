@@ -141,7 +141,7 @@
 
 - クライアントは Claude Code 2.1.293（Docker）。ケースコンテナの外向き通信は egress 中継のみ。思考設定はモデル既定、1応答の出力上限は 16,384 トークン。
 - 予算は実行 3,600 秒、出力 128,000 トークン、200 ツール呼び出し。`--max-turns 200`。
-- 候補コンテナは 4 CPU・8 GiB、ビルド並列度 4。採点コンテナはネットワークなし、4 CPU・8 GiB。
+- 候補コンテナは 4 CPU・8 GiB、ビルド並列度 4（根拠は未確認。`27f1caa` の `bench/`・`cases/` と Agent image の環境変数には該当する設定がない）。採点コンテナはネットワークなし、4 CPU・8 GiB。
 - runner と grader は `27f1caa`、採点の上限は 1,200 秒（作業時の運用記録による）。
 - 24試行は1件ずつ実行し、時間の重なりはない。
 
@@ -160,7 +160,7 @@ egress 中継のイメージは全試行で 09653c30a388、catalog の SHA-256 �
 
 - 推論サーバー、量子化、コンテキスト長、ハードウェア台数が構成ごとに異なる。モデル単独の優劣を示す結果ではない。
 - [32K](#deepseek-1bit-32k) では ALG-001・INT-001・FEAT-001 がコンテキスト長の上限、ALG-002 がクライアントの1応答の出力上限で終了した。[2-bit](#deepseek-2bit) では ALG-002・INT-001・FEAT-001 がコンテキスト長の上限で終了した。これらの runner の終了理由は `graded`。
-- 未採点は4試行で、すべて `wall_budget_exceeded`（[ornith-dec](#ornith-dec) FEAT-001、[2-bit](#deepseek-2bit) ALG-001、[1-bit 128K](#deepseek-1bit-128k) INT-001・FEAT-001）。[qwen38-dec](#qwen38-dec) FEAT-001 は編集範囲外の変更で `invalid_submission`。
+- 未採点は5試行。4試行は `wall_budget_exceeded`（[ornith-dec](#ornith-dec) FEAT-001、[2-bit](#deepseek-2bit) ALG-001、[1-bit 128K](#deepseek-1bit-128k) INT-001・FEAT-001）、1試行は [qwen38-dec](#qwen38-dec) FEAT-001（編集範囲外の変更による `invalid_submission`）。
 - 実行記録に実応答モデル欄（`agent.sandbox.response_model`）はない。クライアント transcript のモデル名は要求モデルと一致する（クライアントが生成したエラー応答を除く）。
 - Agent image の Dockerfile の保存版と、cache 条件の同等性は未確認。
 
