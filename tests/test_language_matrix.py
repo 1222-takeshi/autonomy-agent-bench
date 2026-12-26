@@ -53,6 +53,13 @@ def unit_errors(root):
                 errors.append(f"{unit.name}: {folder}/ differs from the Python original")
         recorded = dict(meta.get("file_sha256", {}))
         recorded.update({s["path"]: s["sha256"] for s in meta.get("samples", [])})
+        required = set(meta["readonly_paths"])
+        required.update(
+            p.relative_to(unit).as_posix()
+            for folder in ("generator", "samples") for p in (unit / folder).rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts)
+        for name in sorted(required - recorded.keys()):
+            errors.append(f"{unit.name}: no hash record for {name}")
         for name, expected in recorded.items():
             if not (unit / name).is_file() or digest(unit / name) != expected:
                 errors.append(f"{unit.name}: hash mismatch for {name}")
@@ -114,6 +121,41 @@ class LanguageMatrixViolationTests(unittest.TestCase):
     def test_stale_starter_hash(self):
         self.append(self.unit / "starter/lqr.hpp")
         self.assert_reports("hash mismatch for starter/lqr.hpp")
+
+    def edit_meta(self, change):
+        path = self.unit / "meta/meta.json"
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        change(meta)
+        path.write_text(json.dumps(meta))
+
+    def test_missing_hash_record(self):
+        path = self.unit / "meta/meta.json"
+        original = path.read_bytes()
+        for name, drop in (
+                ("starter/lqr.hpp", lambda m: m["file_sha256"].pop("starter/lqr.hpp")),
+                ("generator/generate.py",
+                 lambda m: m["file_sha256"].pop("generator/generate.py")),
+                ("samples/practice_seed_7.json", lambda m: m["samples"].pop())):
+            with self.subTest(name):
+                path.write_bytes(original)
+                self.edit_meta(drop)
+                self.assert_reports(f"no hash record for {name}")
+
+    def test_wrong_sample_hash(self):
+        self.edit_meta(lambda m: m["samples"][0].update(sha256="0" * 64))
+        self.assert_reports("hash mismatch for samples/practice_seed_7.json")
+
+    def test_recorded_file_missing(self):
+        (self.unit / "starter/test_smoke.cpp").unlink()
+        self.assert_reports("hash mismatch for starter/test_smoke.cpp")
+
+    def test_wrong_identity(self):
+        for key in ("id", "unit_id"):
+            with self.subTest(key):
+                shutil.copy(ROOT / "cases/drafts/lqr_ackermann_cpp/meta/meta.json",
+                            self.unit / "meta/meta.json")
+                self.edit_meta(lambda m: m.update({key: "other"}))
+                self.assert_reports("id, unit_id or language mismatch")
 
     def test_wrong_metadata(self):
         path = self.unit / "meta/meta.json"
