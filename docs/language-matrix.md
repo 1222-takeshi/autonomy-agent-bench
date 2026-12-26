@@ -1,8 +1,12 @@
 # Cross-language benchmark topic matrix (Python / C++ / Rust)
 
-Status: **design document and first small bundle**, draft only. Nothing in this
-document promotes a case. Pass lines, tiers, scoring thresholds and ready
-promotion are owner decisions. Public materials contain no reference
+Status: **design document and first small bundle**, draft only. At present,
+none of the language units in this matrix are part of official evaluation;
+official evaluation covers only the 4 catalog-registered ready cases
+(ALG-001, ALG-002, INT-001 and FEAT-001; all C++ / ROS 2). Every unit in this
+matrix remains a draft unless and until the owner decides to promote it.
+Nothing in this document promotes a case. Pass lines, tiers, scoring thresholds
+and ready promotion are owner decisions. Public materials contain no reference
 solutions, hidden tests, held-out data or ground truth.
 
 ## 1. Goal and common topic specification
