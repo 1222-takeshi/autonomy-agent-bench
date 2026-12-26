@@ -5,23 +5,28 @@ gateway to the model endpoint, and the agent, capturing the transcript
 host-side so the usage file cannot be forged from inside the container.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import re
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
 if __package__:
     from . import codex, opencode
-    from .egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
+    from .egress import CLAUDE_TOOLS, MODEL_ID_PATTERN, CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT, relay
 else:
     import codex
     import opencode
-    from egress import CLAUDE_TOOLS, MODEL_ID_PATTERN
+    from egress import CLAUDE_TOOLS, MODEL_ID_PATTERN, CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT, relay
 
 
 SCHEMA_VERSION = 4
@@ -161,9 +166,49 @@ def parse_endpoint(url):
     return (scheme, host, port)
 
 
+def local_endpoint(url):
+    upstream = parse_endpoint(url)
+    if upstream[:2] != ("http", "127.0.0.1") or upstream[2] == 8766:
+        raise UsageError("local models require a permitted HTTP loopback origin")
+    return upstream
+
+
+@contextmanager
+def loopback_relay(address):
+    """Expose only the pinned host loopback route to the egress container."""
+    local_endpoint("http://%s:%d" % address)
+
+    class RelayHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with socket.create_connection(address, timeout=CONNECT_TIMEOUT) as upstream:
+                    upstream.settimeout(DEFAULT_IDLE_TIMEOUT)
+                    self.request.settimeout(DEFAULT_IDLE_TIMEOUT)
+                    relay(self.request, upstream, DEFAULT_IDLE_TIMEOUT)
+            except OSError:
+                pass
+
+    class Relay(socketserver.ThreadingUnixStreamServer):
+        daemon_threads = True
+
+    with tempfile.TemporaryDirectory(prefix="aab-", dir="/tmp") as scratch:
+        path = Path(scratch) / "relay.sock"
+        with Relay(str(path), RelayHandler) as server:
+            # 親は0700。socketだけをegressコンテナのUID 1000に公開する。
+            path.chmod(0o666)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1})
+            thread.start()
+            try:
+                yield path
+            finally:
+                server.shutdown()
+                thread.join()
+
+
 def egress_argv(names, egress_image, egress_src, key_file, upstream,
                 auth_style="both", *, model, client="claude-code", reasoning_effort=None,
-                request_limit=None, rotate=False, redact_credential=False, api_path="/v1"):
+                request_limit=None, rotate=False, redact_credential=False, api_path="/v1",
+                relay_socket=None):
     """Return the ``docker run`` argv for the egress gateway container.
 
     ``upstream`` is ``(scheme, host, port)``; the route flag is ``--https`` for
@@ -197,8 +242,13 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         extra.extend(("--chat-model", model, "--chat-path", api_path + "/chat/completions"))
     else:
         extra.extend(("--anthropic-model", model))
+    local_mount = []
+    if relay_socket is not None:
+        socket_target = "/run/egress/relay.sock"
+        local_mount = ["--mount", f"type=bind,source={relay_socket},target={socket_target},readonly"]
+        extra.extend(("--upstream-socket", socket_target))
     return [
-        "docker", "run", "-d",
+        "docker", "run", "-d", *(["--pull=never", "--log-driver=local"] if relay_socket else []),
         "--name", names["egress"],
         "--network", names["network"],
         "--network-alias", "egress",
@@ -206,7 +256,7 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
         "--security-opt", "no-new-privileges", "--read-only",
         "--pids-limit", "64", "--memory", "256m",
         "--mount", "type=bind,source=%s,target=/opt/egress.py,readonly" % egress_src,
-        "--mount", key_mount,
+        "--mount", key_mount, *local_mount,
         egress_image, "python3", "/opt/egress.py",
         "--bind", "egress",
         route_flag, "%d=%s:%d" % (EGRESS_PORT, host, port),
@@ -218,7 +268,7 @@ def egress_argv(names, egress_image, egress_src, key_file, upstream,
 def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
                memory="8g", cpus="4", client_auth="api-key", *,
                client="claude-code", reasoning_effort=None, request_limit=None,
-               variant=None, api_path="/v1"):
+               variant=None, api_path="/v1", local=False):
     """Return the ``docker run`` argv for the agent container."""
     if (not os.path.isabs(workspace)) or (not os.path.isabs(prompt_file)):
         raise UsageError("workspace and prompt file must be absolute")
@@ -235,8 +285,10 @@ def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
             environment.extend(("-e", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16384"))
         environment.extend(("-e", "API_TIMEOUT_MS=900000"))
     elif client == "codex":
-        command = codex.command(model, gateway + "/v1", reasoning_effort)
-        environment = ["-e", "HOME=/home/bench", "-e", "CODEX_HOME=/home/bench/.codex",
+        binary = "codex-work" if local else "codex"
+        command = codex.command(model, gateway + "/v1", reasoning_effort, binary=binary)
+        codex_home = ".codex-work" if local else ".codex"
+        environment = ["-e", "HOME=/home/bench", "-e", f"CODEX_HOME=/home/bench/{codex_home}",
                        "-e", "AAB_CODEX_TOKEN=" + DUMMY_KEY]
     elif client == "opencode":
         try:
@@ -246,7 +298,8 @@ def agent_argv(names, agent_image, workspace, prompt_file, model, max_turns,
     else:
         raise UsageError("unknown client")
     return [
-        "docker", "run", "--rm", *(["-i"] if client != "opencode" else []), "--name", names["agent"],
+        "docker", "run", "--rm", *(["--pull=never", "--log-driver=local"] if local else []),
+        *(["-i"] if client != "opencode" else []), "--name", names["agent"],
         "--network", names["network"],
         "--user", "1000:1000", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
@@ -465,9 +518,10 @@ def _resolve_agent_image(agent_image, env):
 
 
 def _opencode_preflight(args, workspace, prompt_path, auth_style):
-    """Check OpenCode options before generating a prompt or starting Docker."""
+    """Check local-tool client options before generating a prompt or starting Docker."""
+    name = "codex-work" if getattr(args, "client", None) == "codex" else "OpenCode"
     if args.max_turns is not None or args.client_auth != "api-key" or args.max_requests is None:
-        raise UsageError("OpenCode requires --max-requests and API-key auth")
+        raise UsageError(name + " requires --max-requests and API-key auth")
     if auth_style not in AUTH_STYLES:
         raise UsageError("invalid --auth-style")
     for image in (args.agent_image.replace("{case}", "case"), args.egress_image):
@@ -479,7 +533,7 @@ def _opencode_preflight(args, workspace, prompt_path, auth_style):
     key_path = Path(args.key_file).resolve()
     workspace_path = Path(workspace).resolve()
     if key_path == workspace_path or workspace_path in key_path.parents:
-        raise UsageError("OpenCode credentials must be outside the candidate workspace")
+        raise UsageError(name + " credentials must be outside the candidate workspace")
     if (not re.fullmatch(r"[1-9][0-9]*[bBkKmMgG]?", args.memory)
             or not re.fullmatch(r"(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)", args.cpus)):
         raise UsageError("invalid --memory or --cpus")
@@ -526,13 +580,14 @@ def _inspect_image(docker, ref):
     raise UsageError("cannot resolve local sandbox image ID")
 
 
-def _client_version(docker, client, image):
-    binary = {"codex": "codex", "opencode": "opencode", "claude-code": "claude"}[client]
+def _client_version(docker, client, image, *, local=False):
+    binary = {"codex": ("codex-work" if local else "codex"),
+              "opencode": "opencode", "claude-code": "claude"}[client]
     try:
         extra_mounts = (("--tmpfs", "/home/bench:rw,size=64m,uid=1000,gid=1000,mode=0700")
-                        if client == "opencode" else ())
+                        if client == "opencode" or local else ())
         result = docker(["docker", "run", "--rm", "--pull=never", "--network", "none",
-                         "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
+                         *(["--log-driver=local"] if local else []), "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
                          "--security-opt", "no-new-privileges", *extra_mounts,
                          *CLEAR_PROXY_ENV, "--entrypoint", binary,
                          image, "--version"], capture_output=True, text=True, timeout=30)
@@ -557,6 +612,9 @@ def _snapshot_sources(directory, source_root=None):
         source_root = Path(__file__).resolve().parent.parent
     sources = ("bench/sandbox.py", "bench/codex.py", "bench/opencode.py", "bench/egress.py",
                "cases/env/agent-claude/Dockerfile", "cases/env/agent-codex/Dockerfile")
+    opencode_recipe = "cases/env/agent-opencode/Dockerfile"
+    if (source_root / opencode_recipe).is_file():
+        sources += (opencode_recipe,)
     checksums = {}
     for relative in sources:
         source = source_root / relative
@@ -579,6 +637,16 @@ def _manifest_path(client, env):
 
 
 def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sys.stdout):
+    if not getattr(args, "local_loopback", False):
+        return _run_sandbox(args, env, docker, popen, out)
+    upstream = local_endpoint(args.endpoint)
+    if args.client not in ("opencode", "codex") or args.client_auth != "api-key":
+        raise UsageError("local mode requires OpenCode or codex-work with a local key")
+    with loopback_relay(upstream[1:]) as relay_socket:
+        return _run_sandbox(args, env, docker, popen, out, relay_socket)
+
+
+def _run_sandbox(args, env, docker, popen, out, relay_socket=None):
     """Read ``BENCH_*``, build the network, run the egress gateway and agent,
     capture the transcript, write the usage file, tear everything down, restore
     the SIGTERM/SIGINT handlers, and return the exit code.
@@ -599,6 +667,9 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
     evidence = {"candidate_started": False, "client": client, "model": args.model,
                 "response_model": None,
                 "client_auth": client_auth, "reasoning_effort": effort}
+    if relay_socket is not None:
+        evidence["egress_transport"] = "host_loopback_unix_socket"
+        evidence["client_entrypoint"] = "codex-work" if client == "codex" else "opencode"
     if sandbox_id:
         evidence["sandbox_id"] = sandbox_id
     if manifest_file:
@@ -616,7 +687,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         raise UsageError("key file must be a regular file with mode 600")
     upstream = parse_endpoint(args.endpoint)
     prompt_path = Path(usage_file).with_name("prompt.md")
-    if client == "opencode":
+    if client == "opencode" or relay_socket is not None:
         _opencode_preflight(args, workspace, prompt_path, args.auth_style)
     request_limit = getattr(args, "max_requests", None)
     if request_limit is not None:
@@ -625,8 +696,12 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                       "reasoning_effort": effort}
     if client == "opencode":
         egress_options["api_path"] = args.api_path or "/v1"
+    if relay_socket is not None:
+        egress_options["relay_socket"] = relay_socket
+        if any(not re.fullmatch(r"sha256:[a-f0-9]{64}", image) for image in (agent_ref, args.egress_image)):
+            raise UsageError("local mode requires pinned local image IDs")
     if client == "codex":
-        if upstream != OPENAI_UPSTREAM or args.auth_style != "bearer":
+        if (relay_socket is None and upstream != OPENAI_UPSTREAM) or args.auth_style != "bearer":
             raise UsageError("Codex requires https://api.openai.com with bearer auth")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", args.model):
             raise UsageError("invalid Codex model ID")
@@ -646,7 +721,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         names_obj, agent_ref, workspace, str(prompt_path), args.model,
         args.max_turns, args.memory, args.cpus, client_auth,
         client=client, reasoning_effort=effort, request_limit=request_limit,
-        variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1")
+        variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1",
+        local=relay_socket is not None)
     prompt = rules_text(editable_paths, wall_seconds, tool_calls)
     if manifest_file:
         output_limit = env.get("BENCH_OUTPUT_TOKENS")
@@ -654,7 +730,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             output_limit = _parse_decimal_int(output_limit, "BENCH_OUTPUT_TOKENS")
         agent_image = _inspect_image(docker, agent_ref)
         egress_image = _inspect_image(docker, args.egress_image)
-        version = _client_version(docker, client, agent_image["id"])
+        version = _client_version(docker, client, agent_image["id"], local=relay_socket is not None)
         files = _snapshot_sources(manifest_file.parent)
         egress_inputs = (names_obj, egress_image["id"],
                          saved_launcher(manifest_file.parent).with_name("egress.py"),
@@ -664,7 +740,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
             names_obj, agent_image["id"], workspace, str(prompt_path), args.model,
             args.max_turns, args.memory, args.cpus, client_auth,
             client=client, reasoning_effort=effort, request_limit=request_limit,
-            variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1")
+            variant=getattr(args, "variant", None), api_path=getattr(args, "api_path", None) or "/v1",
+            local=relay_socket is not None)
         evidence.update({
             "client_version": version,
             "agent_image": agent_image, "egress_image": egress_image,
@@ -703,7 +780,8 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                 raise RuntimeError("network isolation could not be verified")
             if cancelled or _docker(docker, egress_command, 120):
                 raise RuntimeError("egress start failed")
-            if cancelled or _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
+            if relay_socket is None and (cancelled or _docker(
+                    docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120)):
                 raise RuntimeError("network connect failed")
             if not _egress_ready(docker, names_obj["egress"], lambda: cancelled) or cancelled:
                 raise RuntimeError("egress did not become ready")
@@ -868,6 +946,7 @@ def main(argv=None):
                              "(lowercased) before the run.")
     parser.add_argument("--egress-image", required=True)
     parser.add_argument("--endpoint", required=True)
+    parser.add_argument("--local-loopback", action="store_true")
     parser.add_argument("--key-file", required=True)
     parser.add_argument("--model", required=True)
     budget = parser.add_mutually_exclusive_group(required=True)
