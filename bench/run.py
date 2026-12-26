@@ -173,12 +173,14 @@ def budget_exceeded(usage, limits):
 def decide(agent_result, violations, exceeded, verify_record):
     """Pick the first matching outcome: ``(status, reason)``.
 
-    Precedence: a sandbox cleanup failure, an agent that never started, edits
-    outside the editable paths, a wall-clock timeout, a budget breach, missing
+    Precedence: a sandbox cleanup failure, cancellation, an agent that never
+    started, edits outside the editable paths, a wall-clock timeout, a budget breach, missing
     budget metrics, and the verify record.
     """
     if agent_result.get("sandbox_cleanup_failed"):
         return ("infra_error", "sandbox_cleanup_failed")
+    if agent_result.get("cancelled"):
+        return ("infra_error", "agent_cancelled")
     if not agent_result.get("started"):
         return ("infra_error", "agent_start_failed")
     if violations:
@@ -228,8 +230,11 @@ def run_agent(argv, cwd, env, stdout_path, stderr_path, wall_seconds, kill_grace
             start = time.monotonic()
             try:
                 proc.wait(timeout=wall_seconds)
-            except subprocess.TimeoutExpired:
-                result["timed_out"] = True
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+                if isinstance(exc, KeyboardInterrupt):
+                    result["cancelled"] = True
+                else:
+                    result["timed_out"] = True
                 try:
                     os.killpg(proc.pid, signal.SIGTERM)
                 except (ProcessLookupError, PermissionError):
@@ -634,7 +639,7 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
     is written. The grader runs only when the run is gradable.
     """
     run_dir = ctx["run_dir"]
-    if bundle_changed or agent_result.get("sandbox_cleanup_failed"):
+    if bundle_changed or agent_result.get("sandbox_cleanup_failed") or agent_result.get("cancelled"):
         grading = None
         (run_dir / "changes.patch").write_text("", encoding="utf-8")
     else:

@@ -127,3 +127,51 @@ host で直接動かす場合の限界は次のとおり。
   そうした子プロセスは、runner が `run.json` を書いたあとでも run ディレクトリを書き換えうる。
 - 隔離ランチャーは候補の外で transcript と egress ログから `usage.json` を作る。出力 tokens とツール回数の予算判定には egress の計測を使う。一般の adapter を使う場合、使用量は adapter が記録する。
 - **採点には固有の限界がある。** 採点器の限界は [verify.md](verify.md#限界) を参照。
+
+## ローカル比較ランナー
+
+[scripts/run_comparative_bench.py](../scripts/run_comparative_bench.py) は、選択した ready ケースを DeepSeek（OpenCode）と `codex-work` で逐次実行します。同じケースでは bundle、採点テスト、パッケージ、候補イメージ、採点イメージ、資源上限、予算を共有します。各構成のツールはクライアントごとに異なるため、表はクライアントとモデルの組み合わせの結果を示します。
+
+```sh
+mkdir -p .tmp
+python3 scripts/run_comparative_bench.py --case ALG-001 --case ALG-002 --trials 2 \
+  --out .tmp/comparison-plan --dry-run
+```
+
+dry-run はカタログを検証し、`comparison.json` と `comparison.md` に8件の予定を出力します。モデル、Docker、bundle、採点テストへのアクセスは発生しません。`--config` を付けると構成と固定イメージの指定も計画に含まれます。
+
+実行時はローカルの構成 JSON を指定します。次の例のパスはその JSON のディレクトリからの相対パスです。
+
+```json
+{
+  "deepseek-local": {
+    "model": "DeepSeek-V4.1-Flash-1214",
+    "key_file": "deepseek.key"
+  },
+  "codex-work": {
+    "endpoint": "http://127.0.0.1:18000/v1",
+    "model": "local-work-model",
+    "reasoning_effort": "medium"
+  },
+  "cases": {
+    "ALG-001": {
+      "bundle": "bundles/ALG-001.tar",
+      "grader_tests": "grader/ALG-001",
+      "package": "autoware_interpolation",
+      "agent_image": "sha256:<64桁の候補イメージID>"
+    }
+  }
+}
+```
+
+- DeepSeek の Chat Completions は `http://127.0.0.1:8888/v1` に固定します。`codex-work` 用には承認済みのローカル Responses サービスの URL とモデルIDが必要です。ループバック上のサービス自体が外部クラウドへ転送しないことを運用環境で確認してください。既定の ChatGPT 認証を使うホスト側の `codex-work` はこの実行経路に含まれません。
+- Docker Engine 28 以降とローカルのイメージが必要です。ケース別の採点イメージを土台に [OpenCode](../cases/env/agent-opencode/Dockerfile) と [Codex](../cases/env/agent-codex/Dockerfile) のレシピを重ね、承認済みのローカル実行用 `codex-work` を `COPY --chmod=0755 codex-work /usr/local/bin/codex-work` で追加します。一時ディレクトリのビルドコンテキストにはこの入口と Dockerfile だけを置きます。入口は `codex-work --version` と `codex-work exec` を受け付け、`CODEX_HOME=/home/bench/.codex-work` とランナー指定の Responses プロバイダーを使う構成にします。ビルドした同じイメージIDを両構成で使用します。イメージとビルド時のレシピ・入口スクリプトはローカルに保管してください。
+- `key_file` はサービスが要求する場合だけ mode `0600` の専用ファイルを指定します。省略するとダミー値を使います。候補に渡すのはダミー値で、実認証値は中継だけが使います。中継コンテナは候補と同じ内部ネットワークにのみ属し、ホスト側の固定ポートには専用 Unix ソケット経由で接続します。採点器はネットワークなしで動きます。
+- 出力には新規ディレクトリを指定します。既存の出力を上書きせず、試行ごとに新しい ID を割り振ります。JSON と Markdown に予定数、判定済み数、試行別の結果・使用量を出力します。マニフェスト、採点記録、ログ、カタログのスナップショットは同じディレクトリに非公開で保存します。
+
+```sh
+python3 scripts/run_comparative_bench.py --case ALG-001 --trials 2 \
+  --config .tmp/comparison-config.json --out .tmp/comparison-run
+```
+
+終了コードは、dry-run または全試行の判定完了が `0`、インフラエラーや未完了を含む場合が `1`、設定・事前確認エラーが `2`、中断が `130` です。採点上の失敗は比較結果に含まれます。
