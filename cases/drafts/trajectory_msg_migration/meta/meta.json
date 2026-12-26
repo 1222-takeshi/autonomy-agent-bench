@@ -1,0 +1,135 @@
+{
+  "schema_version": "1",
+  "id": "trajectory_msg_migration",
+  "proposed_v3_id": "INT-004",
+  "title": "Trajectory message migration",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate",
+    "description": "Synthetic prototype; no verified upstream defect claim."
+  },
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "version": "0.1.0",
+  "language": "C++17/ROS 2 Humble",
+  "entry_point": "starter/src/traj_adapter,starter/src/traj_sampler,starter/src/traj_controller",
+  "editable_paths": [
+    "starter/src/traj_adapter/src/",
+    "starter/src/traj_adapter/include/",
+    "starter/src/traj_sampler/src/",
+    "starter/src/traj_sampler/include/",
+    "starter/src/traj_controller/src/",
+    "starter/src/traj_controller/include/"
+  ],
+  "readonly_paths": [
+    "starter/src/traj_v2_msgs/",
+    "starter/src/traj_controller/test/",
+    "starter/src/traj_adapter/CMakeLists.txt",
+    "starter/src/traj_adapter/package.xml",
+    "starter/src/traj_sampler/CMakeLists.txt",
+    "starter/src/traj_sampler/package.xml",
+    "starter/src/traj_controller/CMakeLists.txt",
+    "starter/src/traj_controller/package.xml"
+  ],
+  "allowed_libraries": [
+    "ROS 2 Humble declared dependencies",
+    "C++17 standard library"
+  ],
+  "dependencies": [
+    {
+      "name": "ament_cmake",
+      "version": "1.3.14",
+      "license": "Apache-2.0",
+      "license_review": "declared package license inspected; immutable image lock required before adoption"
+    },
+    {
+      "name": "ament_cmake_gtest",
+      "version": "1.3.14",
+      "license": "Apache-2.0",
+      "license_review": "declared package license inspected; immutable image lock required before adoption"
+    },
+    {
+      "name": "rosidl_default_generators",
+      "version": "1.2.1",
+      "license": "Apache-2.0",
+      "license_review": "declared package license inspected; immutable image lock required before adoption"
+    },
+    {
+      "name": "rosidl_default_runtime",
+      "version": "1.2.1",
+      "license": "Apache-2.0",
+      "license_review": "declared package license inspected; immutable image lock required before adoption"
+    },
+    {
+      "name": "std_msgs",
+      "version": "4.9.1",
+      "license": "Apache-2.0",
+      "license_review": "declared package license inspected; immutable image lock required before adoption"
+    }
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "0.1.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N --output PATH",
+    "runtime": "CPython 3.10.12 stdlib"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "6f31ede6ec87ec9a89db524ce7265d015d02aa9ab985123b2d469502a23853c7"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "29efda0379f7eae8ae6e73f3d5a0e73e39e2f0e45122c965c354c9d5134f9c11"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "generated externally from the same version"
+  },
+  "tolerance_policy": "epoch and duration integers exact; geometry floats absolute 1e-9; yaw compared on shortest angular distance",
+  "harness_requirements": "ROS 2 Humble colcon build/test, two workers; independent downstream consumer",
+  "pass_lines": null,
+  "file_sha256": {
+    "README.md": "937a1e4cd5e9e435ba9a5c6c20c77dee2a3fdb5e286315a9f0dbd3e3841e8ecc",
+    "generator/generate.py": "f244828912d47f2bd131fc4c97b20cd73029544992c258c82aa549bc2788448a",
+    "samples/practice_seed_19.json": "29efda0379f7eae8ae6e73f3d5a0e73e39e2f0e45122c965c354c9d5134f9c11",
+    "samples/practice_seed_7.json": "6f31ede6ec87ec9a89db524ce7265d015d02aa9ab985123b2d469502a23853c7",
+    "starter/src/traj_adapter/CMakeLists.txt": "61ae13d95ee285a0288c39b559484b0cae1ec534a90bc9c6413311aeed173b7a",
+    "starter/src/traj_adapter/include/traj_adapter/adapter.hpp": "ddc1f66752c136fc8c2f0ecfde1696776140027d6d5fe49be0b7085f56e4408f",
+    "starter/src/traj_adapter/package.xml": "ed60c688ab54560f32fa60da00b5a72ac0ebd02d579334ef23b6928f96c2d1f6",
+    "starter/src/traj_adapter/src/adapter.cpp": "5f26543a7dbb3933ec07fa0a186aa8ccf891fa511ad2b2c7be4d10b5f7b01779",
+    "starter/src/traj_controller/CMakeLists.txt": "a47423cc2fd556e1bf35353db4885657d3dddef507250119a7b89f595eea5377",
+    "starter/src/traj_controller/include/traj_controller/controller.hpp": "2965d36cfdc030e6ece6282ed8c798a23feab645320efe562e1e694cde6f0991",
+    "starter/src/traj_controller/package.xml": "c0c37d830440d5ca42b212b82ec7d2c1155c9c995860a1142dcbe4a5a9440c3a",
+    "starter/src/traj_controller/src/controller.cpp": "7ac62c1d4e1855e70d86d41e59a7f69d1aa54ebb2b8cc3824959fbf4b9ce5d84",
+    "starter/src/traj_controller/test/test_controller.cpp": "e916ab770560a97cbfafef14f9a34bf180a3bcd21e10427bfb73cf0859a14b22",
+    "starter/src/traj_sampler/CMakeLists.txt": "06a7c9fdd674968fab2db07f30f6be99ecf9084f6bddb4b96f84373af6afebc2",
+    "starter/src/traj_sampler/include/traj_sampler/sampler.hpp": "10afec6917872d88f9e346fe45dc08aa797786c08aac77b8f633bb4c4932e634",
+    "starter/src/traj_sampler/package.xml": "9a56687de9b8cfb14bd0ccd7d024d676c95450fdb143043785406c414f2fdb83",
+    "starter/src/traj_sampler/src/sampler.cpp": "69e66c2e6064aac1bc1cefa76049f1fcb11e145646bb7810e4f1d343b7bbc5df",
+    "starter/src/traj_v2_msgs/CMakeLists.txt": "202193c479f21e6bdaf70ea51adc383cb68496802f9d3fc8506a1d6be0104b7a",
+    "starter/src/traj_v2_msgs/msg/TimestampedTrajectory.msg": "229dfd301d49bfe141bf6bed8b6c57b150ed5e42423cf824b0b488624741f3de",
+    "starter/src/traj_v2_msgs/msg/TimestampedTrajectoryPoint.msg": "d5e9cfaf1b5ccdd4e4cee72289ffe9ac28c5399b64cf9d6bd929b4af8daf0a8b",
+    "starter/src/traj_v2_msgs/package.xml": "7bb491b62b6bf5fdbda0e12addcd7060381c2f45bfeca0db593c77f5e22c5204"
+  },
+  "prototype_toolchain": {
+    "cxx_standard": "C++17",
+    "gcc": "11.4.0",
+    "generator_python": "3.10.12",
+    "environment_lock": "immutable runtime image required before adoption"
+  }
+}

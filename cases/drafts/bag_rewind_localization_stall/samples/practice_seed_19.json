@@ -1,0 +1,28 @@
+{
+  "generator_version": "0.1.0",
+  "observations": [
+    {
+      "position_m": 1.0,
+      "stamp_ns": 1693000000
+    },
+    {
+      "position_m": 1.1,
+      "stamp_ns": 1693000010
+    },
+    {
+      "position_m": 0.8,
+      "stamp_ns": 1692999995
+    },
+    {
+      "position_m": 1.3,
+      "stamp_ns": 1693000003
+    }
+  ],
+  "schema_version": "1",
+  "seed": 19,
+  "tf_watermarks": [
+    1693000002,
+    1693000010
+  ],
+  "worker_threads": 2
+}
