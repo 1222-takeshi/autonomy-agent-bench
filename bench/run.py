@@ -31,6 +31,8 @@ SCHEMA_VERSION = 1
 ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME")
 RUN_ID_RE = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 STATUSES = ("pass", "task_fail", "invalid_submission", "infra_error")
+# SIGTERM 後の Docker コマンドのタイムアウト合計は、準備中・候補起動後ともに最大 390 秒。
+DEFAULT_KILL_GRACE = 420
 
 
 class UsageError(Exception):
@@ -173,12 +175,15 @@ def budget_exceeded(usage, limits):
 def decide(agent_result, violations, exceeded, verify_record):
     """Pick the first matching outcome: ``(status, reason)``.
 
-    Precedence: a sandbox cleanup failure, an agent that never started, edits
+    Precedence: a sandbox cleanup failure, a sandbox setup failure, an agent
+    that never started, edits
     outside the editable paths, a wall-clock timeout, a budget breach, missing
     budget metrics, and the verify record.
     """
     if agent_result.get("sandbox_cleanup_failed"):
         return ("infra_error", "sandbox_cleanup_failed")
+    if agent_result.get("environment_failed"):
+        return ("infra_error", "agent_environment_failed")
     if not agent_result.get("started"):
         return ("infra_error", "agent_start_failed")
     if violations:
@@ -194,7 +199,7 @@ def decide(agent_result, violations, exceeded, verify_record):
     return ("infra_error", "verify_record_invalid")
 
 
-def run_agent(argv, cwd, env, stdout_path, stderr_path, wall_seconds, kill_grace=10):
+def run_agent(argv, cwd, env, stdout_path, stderr_path, wall_seconds, kill_grace=DEFAULT_KILL_GRACE):
     """Run ``argv`` in its own session, capturing stdout/stderr to files.
 
     Waits up to ``wall_seconds`` then SIGTERMs the process group, waits up to
@@ -332,7 +337,7 @@ def _build_parser():
     parser.add_argument("--reason", default=None)
     parser.add_argument("--verify-cmd", default=None)
     parser.add_argument("--verify-timeout", type=int, default=1800)
-    parser.add_argument("--kill-grace", type=int, default=10)
+    parser.add_argument("--kill-grace", type=int, default=DEFAULT_KILL_GRACE)
     return parser
 
 
@@ -556,6 +561,18 @@ def _agent_command(argv, workspace_dir):
     return [sys.executable, "-Esu", str(launcher), *launcher_args], repo, True
 
 
+def _mark_not_started(agent_result, sandbox, is_sandbox, measured_sandbox):
+    """Clear ``started`` when the candidate never ran, noting a sandbox setup failure."""
+    if (not (is_sandbox and not measured_sandbox)
+            and (sandbox or {}).get("candidate_started", not measured_sandbox) is True):
+        return
+    agent_result["started"] = False
+    # 候補が同じ終了コードを返した場合は、起動済みなのでここに来ない。
+    if ((is_sandbox or measured_sandbox)
+            and agent_result.get("exit_code") == sandbox_launcher.SETUP_FAILED_EXIT):
+        agent_result["environment_failed"] = True
+
+
 def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
     """Run the agent, then capture usage, changes, and editable-path edits.
 
@@ -602,9 +619,7 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
             agent_result["sandbox_cleanup_failed"] = True
 
     _record_sandbox(ctx, sandbox, args)
-    if ((is_sandbox and not measured_sandbox)
-            or (sandbox or {}).get("candidate_started", not measured_sandbox) is not True):
-        agent_result["started"] = False
+    _mark_not_started(agent_result, sandbox, is_sandbox, measured_sandbox)
     usage, usage_note = read_usage(run_dir / "usage.json")
     budget_usage = usage
     client = (sandbox or {}).get("client")

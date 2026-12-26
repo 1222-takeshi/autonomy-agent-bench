@@ -124,8 +124,8 @@ class SandboxErrorCase(unittest.TestCase):
         return self.events.count(["docker", "logs", "aab-egress-r1"])
 
     def assert_failed_before_the_agent(self, code, setup_calls):
-        """Exit code 3, the agent never started, teardown ran last and an empty usage file was written."""
-        self.assertEqual(code, 3)
+        """The setup exit code, the agent never started, teardown ran last and an empty usage file was written."""
+        self.assertEqual(code, sandbox.SETUP_FAILED_EXIT)
         self.assertEqual(self.popens, [])
         self.assertEqual(self.out.getvalue(), "")
         self.assertEqual(len(self.events), setup_calls + 3, self.events)
@@ -198,18 +198,22 @@ class SpawnFailureTests(SandboxErrorCase):
                 self.reset()
                 self.popen_error = failure
                 code = self.run_it([RESULT])
-                self.assertEqual(code, 3)
+                self.assertEqual(code, sandbox.SETUP_FAILED_EXIT)
                 self.assertEqual(len(self.popens), 1)
                 self.assertEqual(self.out.getvalue(), "")
                 self.assertEqual(self.events[-3:], TEARDOWN)
                 self.assertEqual(json.loads(self.usage.read_text()), NO_USAGE)
 
-    def test_a_stream_that_breaks_midway_discards_the_partial_transcript(self):
-        code = self.run_it([TOOL_USE, RESULT], code=0, stream_error=OSError("pipe closed"))
+    def test_a_stream_that_breaks_midway_keeps_the_partial_transcript(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = self.run_it([TOOL_USE, RESULT], code=0, stream_error=OSError("pipe closed"))
         self.assertEqual(code, 3)
+        self.assertEqual(err.getvalue(), "sandbox failed after agent launch\n")
         self.assertEqual(len(self.popens), 1)
         self.assertEqual(self.events[-3:], TEARDOWN)
-        self.assertEqual(json.loads(self.usage.read_text()), NO_USAGE)
+        usage = json.loads(self.usage.read_text())
+        self.assertEqual((usage["transcript_lines"], usage["num_turns"]), (2, 3))
 
 
 class EarlySignalTests(SandboxErrorCase):
@@ -230,7 +234,7 @@ class EarlySignalTests(SandboxErrorCase):
                         handler(signum, None)
 
                 self.hook = hook
-                self.assertEqual(self.run_it([RESULT], code=0), 3)
+                self.assertEqual(self.run_it([RESULT], code=0), sandbox.SETUP_FAILED_EXIT)
                 self.assertEqual(handled, [True])
                 self.assertFalse(self.popens)
                 self.assertEqual([argv for argv in self.events if argv[:2] == ["docker", "kill"]], [])
@@ -269,7 +273,7 @@ class HandlerRestoreTests(SandboxErrorCase):
         before = {signum: signal.getsignal(signum) for signum in self.SIGNALS}
         seen = self.installed_during_the_run()
         self.outcomes[("docker", "network", "create")] = [OSError("docker gone")]
-        self.assertEqual(self.run_it([RESULT]), 3)
+        self.assertEqual(self.run_it([RESULT]), sandbox.SETUP_FAILED_EXIT)
         for signum in self.SIGNALS:
             self.assertIsNot(seen[signum], before[signum], signum.name)
             self.assertIs(signal.getsignal(signum), before[signum], signum.name)
