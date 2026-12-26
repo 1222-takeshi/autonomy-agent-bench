@@ -121,6 +121,8 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 - 出力するのは集計値だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。
 
+合格率や所要時間の回帰を調べるには、[スナップショット比較](baseline-snapshots.md)を使う。
+
 ## 限界
 
 agent 定義の `argv` を直接 host で動かすと、実モデルの比較に使える隔離にならない。
