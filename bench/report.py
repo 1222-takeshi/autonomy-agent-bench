@@ -267,6 +267,10 @@ def summarize(runs):
             value = median(values)
             return round(value) if value is not None else None
 
+        # None や欠落は「未検査」(追加前の runner、基準の tree がない run)で、印なしとは数えない。
+        checked = [flags for run in group
+                   if isinstance(flags := _info_of(run["record"], "review_flags"), list)]
+
         rows.append({
             "case_id": case_id,
             "agent": agent,
@@ -287,6 +291,8 @@ def summarize(runs):
             "median_input_tokens": median_field("input_tokens"),
             "median_cache_read_input_tokens": median_field("cache_read_input_tokens"),
             "median_tool_calls": median_field("tool_calls"),
+            "review_flagged": sum(map(bool, checked)) if checked else None,
+            "review_checked": len(checked),
         })
     return rows
 
@@ -311,7 +317,13 @@ def _rate_cell(row):
 
 def to_markdown(rows):
     """Render rows as a GitHub table followed by the protocol notes line."""
-    lines = [HEADER]
+    # 検査した記録がなければ列を足さず、過去の記録の表は変えない。
+    review = any(row.get("review_checked") for row in rows)
+    header = HEADER
+    if review:
+        titles, alignment = HEADER.splitlines()
+        header = f"{titles} review flags |\n{alignment}---:|\n"
+    lines = [header]
     for row in rows:
         client = " ".join(value for value in (row.get("client"), row.get("client_version")) if value)
         cells = [
@@ -325,6 +337,9 @@ def to_markdown(rows):
             _int_cell(row.get("median_cache_read_input_tokens")), _int_cell(row["median_tool_calls"]),
             _str_cell(row.get("response_model")),
         ]
+        if review:
+            checked = row.get("review_checked")
+            cells.append(f"{row['review_flagged']}/{checked}" if checked else "-")
         lines.append("| " + " | ".join(cells) + " |\n")
     return "".join(lines) + "\n" + NOTES + "\n"
 

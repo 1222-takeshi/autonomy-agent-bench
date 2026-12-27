@@ -24,7 +24,7 @@ SECRET_VALUE = "s3cr3t-value-xyz"
 RUN_KEYS = (
     "schema_version run_id case_id rerun_of reason status status_reason catalog_sha256 bundle_sha256 "
     "grader_tests_sha256 image package limits agent agent_result usage usage_note budget_exceeded "
-    "changes violations graded verify verify_note verify_cmd start_utc end_utc duration_seconds python"
+    "changes violations review_flags graded verify verify_note verify_cmd start_utc end_utc duration_seconds python"
 ).split()
 
 AGENT_SCRIPT = r'''
