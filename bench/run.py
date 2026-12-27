@@ -640,8 +640,10 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
     else:
         grading.mkdir()
         workspace.safe_extract(ctx["bundle"], grading, ctx["case"]["id"])
+        # UTF-8 でないファイル名は違反として記録する。patch はその名前を \udcff の形で書く。
         (run_dir / "changes.patch").write_text(
-            workspace.make_patch(grading, workspace_dir, changes), encoding="utf-8")
+            workspace.make_patch(grading, workspace_dir, changes),
+            encoding="utf-8", errors="backslashreplace")
 
     graded = False
     grade_invoked = False

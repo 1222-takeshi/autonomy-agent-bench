@@ -178,12 +178,13 @@ def is_editable(path, editable_paths) -> bool:
 def check_editable(changes, after, editable_paths) -> list:
     """Sorted unique paths that edit outside ``editable_paths`` or are links.
 
-    A violation is any changed path outside the editable set, or any path whose
-    value is ``symlink``/``special`` in the workspace (even if untouched).
+    A violation is any changed path outside the editable set or whose on-disk
+    name is not UTF-8, or any path whose value is ``symlink``/``special`` in the
+    workspace (even if untouched).
     """
     violations = set()
     for path in changes["added"] + changes["modified"] + changes["deleted"]:
-        if not is_editable(path, editable_paths):
+        if not is_editable(path, editable_paths) or not _valid_utf8(os.fsencode(path)):
             violations.add(path)
     for path, value in after.items():
         if value == "symlink" or value == "special":
