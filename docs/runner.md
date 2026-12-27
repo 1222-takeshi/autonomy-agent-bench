@@ -93,6 +93,12 @@ agent 定義の例:
 - image、予算、agent の名前・argv・`info`。
 - 隔離実行では、実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.argv` と `agent.launcher_argv` では資格情報パスと URL 検証で拒否された `--endpoint` の値を伏せる。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
 - 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
+- 人が差分を確認する印 `review_flags`(規則名 `rule` と該当ファイル `path`。差分の本文は写さない)。合否・分母・`scoring_version` には使わない。
+  - `risky_file`: `conftest.py`、`pytest.ini`、`pyproject.toml`、`tox.ini`、`setup.cfg`、`package.xml`、`include/gtest/` 配下の追加・変更・削除。
+  - `deleted_test_file`: パスに `/test` を含むファイルの削除。
+  - `unreadable_change`: 追加・変更後が通常ファイルでない、2,000,000 バイト超、または読めない。
+  - `suspect_text`: テストの無効化・差し替えや終了処理に関わる記述(`gtest-spi`、`EXPECT_` の再定義、`GTEST_SKIP`、`atexit`、`setenv` など)を含む行が、変更で増えるか書き換わる。ルートの `ANALYSIS.md` の本文は見ない。
+  - 印がないことは安全の証明ではない。期待値を弱めるだけの変更や難読化した記述には付かない。基準の tree を作れない run(bundle の変更、sandbox の撤去失敗)は `null` になる。
 - 採点の要約と `verify.json` の hash。
 - 時刻、Python の版。
 
@@ -109,6 +115,7 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 `run.json` をケース・agent 名・クライアント名と版・実応答モデルで集計し、表にする。実行設定ごとに一意の agent 名を指定する。
 
 - 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
+- `review_flags` を持つ記録があると、Markdown の末尾に `review flags` 列(印の付いた run 数／検査した run 数)を足す。JSON は `review_flagged` と `review_checked` を出す。`review_flags` がない過去の記録は検査数に含めず、そうした記録だけなら表は変わらない。
 - キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 主比較表では欠損を `-` とし、`agent.sandbox.response_model` の不一致・未記録や条件差を注記する。[AGENTS.md](../AGENTS.md#benchmark-invariants) の固定分母と平均時間の定義に従う。
 - `infra_error` と未完了（`run.json` がない、壊れている）の run は件数に出すが、採点と中央値には含めない（[protocol.md](protocol.md)）。
 - 次の run も未完了にする。下の理由がなければ数えられた run を保留したときは、理由を 1 行ずつ標準エラーへ出す（`status` や agent 名の不備でも未完了になる run は出さない）。

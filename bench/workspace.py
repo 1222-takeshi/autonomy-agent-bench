@@ -9,14 +9,26 @@ import difflib
 import hashlib
 import io
 import os
+import re
 import shutil
 import stat
 import tarfile
+from collections import Counter
 from pathlib import Path
 
 IGNORED_TOP = frozenset({"build", "install", "log"})   # colcon outputs, ignored only at the workspace root
 IGNORED_ANY = frozenset({".git"})                       # ignored at any depth
 PATCH_MAX_BYTES = 256 * 1024                            # cap on a single file's bytes before skipping its diff
+
+# 採点は対象コードと同じプロセスで動くので、改変は防ぎ切れない。以下は人が差分を確認するための印の規則。
+REVIEW_MAX_BYTES = 2_000_000
+RISKY_NAMES = frozenset({"conftest.py", "pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg", "package.xml"})
+SUSPECT_TEXT = re.compile(
+    r"gtest-spi|FakeTestPartResultReporter|#\s*(define|undef)\s+(TEST|TEST_F|TEST_P|EXPECT_|ASSERT_|GTEST_)"
+    r"|GTEST_(FLAG|SKIP|FILTER)|AddGlobalTestEnvironment|__attribute__\s*\(\(\s*constructor"
+    r"|\bsetenv\s*\(|\batexit\s*\(|\b_exit\s*\(|/proc/self|gtest_output|test_results|junit"
+    r"|pytest_runtest|pytest_pyfunc_call|pytest_collection|collect_ignore|setuponly|os\._exit"
+    r"|DISABLED_")
 
 
 class UnsafeBundle(ValueError):
@@ -288,6 +300,50 @@ def make_patch(base_root, workspace, changes) -> str:
             new_lines = _lf_lines(new_bytes.decode("utf-8"))
             out.extend(_diff_lines(old_lines, new_lines, "a/" + path, "b/" + path))
     return "".join(out)
+
+
+def _suspect_lines(path):
+    """Count the lines of ``path`` that match ``SUSPECT_TEXT``; a match may span lines."""
+    if not path.is_file():
+        return Counter()
+    text = path.read_text(encoding="utf-8", errors="replace")   # CRLF は LF として読まれる
+    lines, end = [], -1
+    for match in SUSPECT_TEXT.finditer(text):
+        if match.end() <= end:      # 取得済みの行。読み直すと長い 1 行で二乗の時間になる
+            continue
+        start = text.rfind("\n", 0, match.start()) + 1
+        end = text.find("\n", match.end())
+        end = len(text) if end < 0 else end
+        lines.append(text[start:end])
+    return Counter(lines)
+
+
+def review_flags(base_root, workspace, changes) -> list:
+    """``{"rule", "path"}`` entries for changes a person should look at.
+
+    A flag is not a verdict. Text rules only count matching lines that the change
+    adds or edits, and the file contents never appear in the result.
+    ``ANALYSIS.md`` at the root is a report, not build input, so its text is not
+    searched.
+    """
+    flags = []
+    for kind in ("added", "modified", "deleted"):
+        for rel in changes[kind]:
+            if rel.rsplit("/", 1)[-1] in RISKY_NAMES or "/include/gtest/" in rel:
+                flags.append({"rule": "risky_file", "path": rel})
+            if kind == "deleted":
+                if "/test" in rel:
+                    flags.append({"rule": "deleted_test_file", "path": rel})
+                continue
+            try:
+                info = os.lstat(str(workspace / rel))
+                if not stat.S_ISREG(info.st_mode) or info.st_size > REVIEW_MAX_BYTES:
+                    flags.append({"rule": "unreadable_change", "path": rel})
+                elif rel != "ANALYSIS.md" and _suspect_lines(workspace / rel) - _suspect_lines(base_root / rel):
+                    flags.append({"rule": "suspect_text", "path": rel})
+            except OSError:
+                flags.append({"rule": "unreadable_change", "path": rel})
+    return flags
 
 
 def apply_changes(workspace, changes, dest) -> None:

@@ -453,6 +453,7 @@ def _build_manifest(ctx, agent_result, usage, usage_note, exceeded, changes,
         "budget_exceeded": exceeded,
         "changes": changes,
         "violations": violations,
+        "review_flags": ctx.get("review_flags"),
         "graded": graded,
         "verify": verify_obj,
         "verify_note": verify_note,
@@ -644,6 +645,8 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
         (run_dir / "changes.patch").write_text(
             workspace.make_patch(grading, workspace_dir, changes),
             encoding="utf-8", errors="backslashreplace")
+        # apply_changes の前の grading は bundle のまま。合否には使わない。
+        ctx["review_flags"] = workspace.review_flags(grading, workspace_dir, changes)
 
     graded = False
     grade_invoked = False
