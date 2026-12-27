@@ -19,8 +19,9 @@ UNREADABLE = {
 }
 
 
-def manifest(**changes):
+def manifest(case_id, run_id, **changes):
     record = {"schema_version": 1, "status": "pass", "duration_seconds": 60,
+              "case_id": case_id, "run_id": run_id, "graded": True,
               "agent": {"name": "alpha"}, "usage": {"output_tokens": 10}}
     record.update(changes)
     return json.dumps(record).encode()
@@ -31,9 +32,9 @@ class UnreadableRunTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.runs = Path(tmp.name)
-        self.put("A", "r1", manifest())
-        self.put("A", "r2", manifest(status="task_fail"))
-        self.put("B", "r1", manifest())
+        self.put("A", "r1", manifest("A", "r1"))
+        self.put("A", "r2", manifest("A", "r2", status="task_fail"))
+        self.put("B", "r1", manifest("B", "r1"))
 
     def put(self, case, run_id, payload):
         run_dir = self.runs / case / run_id
@@ -79,7 +80,7 @@ class UnreadableRunTests(unittest.TestCase):
                 self.assertEqual({fmt: self.report(fmt) for fmt in ("md", "json")}, expected)
 
     def test_nesting_that_can_be_parsed_stays_complete(self):
-        self.put("B", "r1", manifest(extra=json.loads("[" * 500 + "]" * 500)))
+        self.put("B", "r1", manifest("B", "r1", extra=json.loads("[" * 500 + "]" * 500)))
         rows = json.loads(self.report("json"))
         self.assertEqual([(r["case_id"], r["pass"], r["incomplete"]) for r in rows],
                          [("A", 1, 0), ("B", 1, 0)])
