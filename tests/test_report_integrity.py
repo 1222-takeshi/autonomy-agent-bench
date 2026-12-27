@@ -13,6 +13,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bench.report as report
 from test_run import RunnerCase
@@ -23,6 +24,8 @@ BAD_CHECKSUM = "run.json.sha256 does not match run.json"
 UNGRADED = "pass without graded=true"
 VIOLATIONS = "pass with violations"
 OVER_BUDGET = "pass with budget_exceeded"
+TIMED_OUT = "pass with timed_out"
+NO_METRICS = "pass with budget_metrics_missing"
 ABSENT = object()
 
 
@@ -134,6 +137,25 @@ class ChecksumTests(IntegrityCase):
         (run,) = report.load_runs(self.runs)
         self.assert_held(run, BAD_CHECKSUM)
 
+    def test_a_dangling_checksum_link_is_held(self):
+        run_dir = self.put(manifest(), checksum=False)
+        (run_dir / "run.json.sha256").symlink_to(self.tmp / "absent")
+        (run,) = report.load_runs(self.runs)
+        self.assert_held(run, BAD_CHECKSUM)
+
+    def test_an_unreadable_checksum_is_held(self):
+        self.put(manifest())
+        read_bytes = Path.read_bytes
+
+        def deny_checksum(path):
+            if path.name.endswith(".sha256"):
+                raise PermissionError(13, "denied")
+            return read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", deny_checksum):
+            (run,) = report.load_runs(self.runs)
+        self.assert_held(run, BAD_CHECKSUM)
+
     def test_a_record_from_before_the_checksum_existed_is_still_counted(self):
         # run.json.sha256 は後から追加したので、無い記録は従来どおり数える。
         for status in report.STATUSES:
@@ -159,6 +181,18 @@ class PassClaimTests(IntegrityCase):
     def test_an_over_budget_pass_is_held(self):
         self.check(OVER_BUDGET, "budget_exceeded", (["output_tokens"], "output_tokens", True, 0))
 
+    def test_a_pass_past_the_wall_budget_or_without_metrics_is_held(self):
+        for key, note in (("timed_out", TIMED_OUT), ("budget_metrics_missing", NO_METRICS)):
+            with self.subTest(key=key):
+                self.fresh()
+                self.assert_held(self.loaded(manifest(agent_result={key: True})), note)
+
+    def test_a_pass_whose_agent_result_reports_no_breach_is_counted(self):
+        for value in ({"timed_out": False, "budget_metrics_missing": False}, {}, None):
+            with self.subTest(value=value):
+                self.fresh()
+                self.assert_counted(self.loaded(manifest(agent_result=value)))
+
     def test_a_pass_without_any_recorded_violation_or_excess_is_counted(self):
         for value in ([], None, ABSENT):
             with self.subTest(value=value):
@@ -170,7 +204,8 @@ class PassClaimTests(IntegrityCase):
             with self.subTest(status=status):
                 self.fresh()
                 record = manifest(status=status, graded=False, violations=["src/x"],
-                                  budget_exceeded=["tool_calls"])
+                                  budget_exceeded=["tool_calls"],
+                                  agent_result={"timed_out": True, "budget_metrics_missing": True})
                 self.assert_counted(self.loaded(record), status)
 
 
@@ -197,10 +232,22 @@ class NoteOutputTests(IntegrityCase):
             with self.subTest(argv=argv):
                 self.assertEqual(self.main(*argv)[1], "incomplete: ALG-002/r1: " + UNGRADED + "\n")
 
-    def test_a_directory_name_cannot_forge_a_second_line(self):
+    def test_a_directory_name_cannot_forge_a_line_or_send_control_codes(self):
         self.put(manifest(), run_id="x\nincomplete: y")
+        self.put(manifest(), run_id="z\x1b[2J\r")
         err = self.main()[1]
-        self.assertEqual(err.count("\n"), 1)
+        self.assertEqual(err.count("\n"), 2)
+        self.assertNotIn("\x1b", err)
+        self.assertNotIn("\r", err)
+
+    def test_a_held_record_does_not_leak_its_argv_or_environment(self):
+        marker = "do-not-print-this-value"
+        agent = {"name": "a", "argv": [marker], "launcher_argv": [marker], "info": {"v": marker},
+                 "env": {"KEY": marker}}
+        self.put(manifest(graded=False, agent=agent, verify_cmd=[marker]))
+        out, err = self.main()
+        self.assertIn(UNGRADED, err)
+        self.assertNotIn(marker, out + err)
 
     def test_counted_and_already_incomplete_runs_write_nothing_to_stderr(self):
         self.put(manifest())
@@ -216,10 +263,11 @@ class RunnerRecordTests(RunnerCase):
         self.assertEqual(self.cli("fixer", run_id="pass"), 0)
         self.assertEqual(self.cli("noop", run_id="fail", verify_mode="task_fail"), 1)
         self.assertEqual(self.cli("sandbox_start_failed", run_id="infra"), 3)
+        self.assertEqual(self.cli("outside", run_id="invalid"), 1)
         runs = report.load_runs(self.runs)
         self.assertEqual({run["run_id"]: (run["status"], run["note"]) for run in runs},
                          {"pass": ("pass", ""), "fail": ("task_fail", ""),
-                          "infra": ("infra_error", "")})
+                          "infra": ("infra_error", ""), "invalid": ("invalid_submission", "")})
 
 
 if __name__ == "__main__":

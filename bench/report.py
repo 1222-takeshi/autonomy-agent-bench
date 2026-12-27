@@ -125,7 +125,8 @@ def _consistency_note(record, case_id, run_id):
     """Why a complete record cannot be trusted as this run's result, or None.
 
     The runner names both directories after the record and only reports ``pass``
-    for a graded run without violations or an exceeded budget.
+    for a graded run without violations or an exceeded budget. A wall-clock
+    timeout or missing budget metrics, both in ``agent_result``, rule it out too.
     """
     if record.get("run_id") != run_id:
         return "run_id does not match the directory name"
@@ -136,6 +137,9 @@ def _consistency_note(record, case_id, run_id):
             return "pass without graded=true"
         for key in ("violations", "budget_exceeded"):
             if record.get(key) not in (None, []):
+                return "pass with " + key
+        for key in ("timed_out", "budget_metrics_missing"):
+            if _info_of(record, "agent_result", key):
                 return "pass with " + key
     return None
 
