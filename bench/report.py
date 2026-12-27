@@ -4,10 +4,14 @@
 ``<runs-dir>/<case id>/<run id>/run.json``. This module reads those manifests
 without running a model or Docker and summarises them into a Markdown (or JSON)
 table with one row per case, agent, client version and upstream response model.
+A record that is inconsistent with its checksum, its directory or its own pass
+claim is held as incomplete, and the reason is written to stderr when its fields
+alone would have counted it.
 The output never carries the agent argv, environment values or host paths,
 which may hold local or secret data.
 """
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -48,18 +52,39 @@ def median(values):
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def _checksum_matches(manifest, data):
+    """True when ``run.json.sha256`` records the SHA-256 of ``data``, or is absent.
+
+    Runners older than the checksum file did not write it.
+    """
+    checksum = manifest.with_name(manifest.name + ".sha256")
+    if not checksum.is_symlink() and not checksum.exists():
+        return True
+    if checksum.is_symlink() or not checksum.is_file():
+        return False
+    try:
+        recorded = checksum.read_bytes()
+    except OSError:
+        return False
+    return recorded.split() == [hashlib.sha256(data).hexdigest().encode(), manifest.name.encode()]
+
+
 def _read_record(run_dir):
     """Parsed ``run.json`` when it is valid JSON with schema_version 1, else
-    ``(None, note)`` describing why the run counts as incomplete."""
+    ``(None, note)`` describing why the run counts as incomplete. A record that
+    differs from its checksum is returned together with a note."""
     manifest = run_dir / "run.json"
     if manifest.is_symlink() or not manifest.is_file():
         return None, "run.json is missing"
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        raw = manifest.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
     except (ValueError, OSError, RecursionError):
         return None, "run.json could not be parsed"
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         return None, "unsupported schema_version"
+    if not _checksum_matches(manifest, raw):
+        return data, "run.json.sha256 does not match run.json"
     return data, None
 
 
@@ -96,11 +121,31 @@ def _completeness_note(record):
     return None
 
 
+def _consistency_note(record, case_id, run_id):
+    """Why a complete record cannot be trusted as this run's result, or None.
+
+    The runner names both directories after the record and only reports ``pass``
+    for a graded run without violations or an exceeded budget.
+    """
+    if record.get("run_id") != run_id:
+        return "run_id does not match the directory name"
+    if record.get("case_id") != case_id:
+        return "case_id does not match the directory name"
+    if record.get("status") == "pass":
+        if record.get("graded") is not True:
+            return "pass without graded=true"
+        for key in ("violations", "budget_exceeded"):
+            if record.get(key) not in (None, []):
+                return "pass with " + key
+    return None
+
+
 def load_runs(runs_dir):
     """Runs discovered at depth two under ``runs_dir``, sorted by case then id.
 
     A run without a parseable schema_version 1 manifest is incomplete and carries
-    agent "?", status None, a null record and a non-empty note.
+    agent "?", status None, a null record and a non-empty note. A parsed record
+    that is inconsistent is also incomplete but keeps its agent and record.
     """
     root = Path(runs_dir)
     runs = []
@@ -114,7 +159,8 @@ def load_runs(runs_dir):
                 continue
             record, note = _read_record(run_dir)
             if record is not None:
-                note = note or _completeness_note(record)
+                note = (note or _completeness_note(record)
+                        or _consistency_note(record, case_dir.name, run_dir.name))
             note = note or ""
             complete = note == ""
             agent = _agent_name(record) if record is not None else "?"
@@ -304,7 +350,17 @@ def main(argv=None):
         print("runs dir does not exist: " + str(runs_dir), file=sys.stderr)
         return 2
 
-    rows = _filter(summarize(load_runs(runs_dir)), args.case, args.agent)
+    runs = load_runs(runs_dir)
+    for run in _filter(runs, args.case, args.agent):
+        # Only announce runs that the manifest fields alone would have counted.
+        record = run["record"]
+        if not run["complete"] and record is not None and _completeness_note(record) is None:
+            # A directory name with a newline must not be able to add lines.
+            name = run["case_id"] + "/" + run["run_id"]
+            name = name if name.isprintable() else ascii(name)
+            print(f"incomplete: {name}: {run['note']}", file=sys.stderr)
+
+    rows = _filter(summarize(runs), args.case, args.agent)
     if not rows:
         text = "no runs\n"
     elif args.format == "json":

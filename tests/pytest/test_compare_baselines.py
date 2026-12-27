@@ -136,7 +136,7 @@ def test_snapshot_from_runner_records(tmp_path):
         run.mkdir(parents=True)
         record = {
             "schema_version": 1, "status": status, "duration_seconds": duration,
-            "case_id": "ALG-001", "run_id": run_id, "agent": {"name": "synthetic"},
+            "case_id": "ALG-001", "run_id": run_id, "agent": {"name": "synthetic"}, "graded": True,
         }
         (run / "run.json").write_text(json.dumps(record), encoding="utf-8")
     result = cli("--snapshot", tmp_path, "--comparison-id", "suite-v1")

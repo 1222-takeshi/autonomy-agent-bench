@@ -145,7 +145,7 @@ class LoadRunsInputTests(ReportErrorCase):
 
     def test_a_run_json_that_cannot_be_read_counts_as_unparseable(self):
         self.put("denied", doc=record())
-        with mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "denied")):
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "denied")):
             run = self.only_run()
         self.assertEqual((run["note"], run["agent"], run["complete"], run["record"]),
                          ("run.json could not be parsed", "?", False, None))
@@ -167,10 +167,11 @@ class LoadRunsInputTests(ReportErrorCase):
         self.assertEqual((run["note"], run["agent"], run["status"], run["complete"]), (BAD_STATUS, "alpha", None, False))
 
     def test_a_complete_manifest_has_an_empty_note(self):
-        self.put("r1", doc=record())
+        doc = record(run_id="r1", case_id="CASE", graded=True)
+        self.put("r1", doc=doc)
         run = self.only_run()
         self.assertEqual((run["note"], run["agent"], run["status"], run["complete"]), ("", "alpha", "pass", True))
-        self.assertEqual(run["record"], record())
+        self.assertEqual(run["record"], doc)
 
 
 class ModuleEntryTests(ReportErrorCase):

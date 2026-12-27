@@ -111,8 +111,13 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 - 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
 - キャッシュ読取の未取得値（`null` または旧レコードの欠損）は中央値から除外する。実測の `0` は集計する。隔離ランチャーは全生成応答の上流実測から入力 tokens を集計する。Claude Code の入力 tokens はキャッシュ読取・作成を除き、Codex の入力 tokens はキャッシュ読取を含む。README 主比較表では欠損を `-` とし、`agent.sandbox.response_model` の不一致・未記録や条件差を注記する。[AGENTS.md](../AGENTS.md#benchmark-invariants) の固定分母と平均時間の定義に従う。
 - `infra_error` と未完了（`run.json` がない、壊れている）の run は件数に出すが、採点と中央値には含めない（[protocol.md](protocol.md)）。
+- 次の run も未完了にする。下の理由で保留した run は、理由を 1 行ずつ標準エラーへ出す。
+  - `run.json.sha256` が `run.json` と一致しない。このファイルがない記録（追加前の runner が作ったもの）は照合せずに数える。
+  - `run_id` / `case_id` がディレクトリ名と一致しない（複製や移動した run ディレクトリ）。
+  - `status` が `pass` なのに `graded` が `true` でない、または `violations` / `budget_exceeded` がある。
+- この照合は改ざん防止ではない。run ディレクトリに書き込める者は checksum も書き直せる。`run.json` を編集（パスの伏せ字化など）した run は未完了になるので、元の記録を残して集計する。
 - README 主比較表は合格数／予定試行数（各 /12・合計 /36）と算術平均時間を掲載する編集上の集計であり、このCLIの採点分母・中央値とは区別する。インフラエラーを予定試行数から除かず、未採点件数を注記する。
-- 出力するのは集計値だけで、argv・環境変数・パスは出さない。
+- 出力するのは集計値と未完了の理由（ケース ID と run ID を含む）だけで、argv・環境変数・パスは出さない。
 - シンボリックリンクは辿らない。
 
 合格率や所要時間の回帰を調べるには、[スナップショット比較](baseline-snapshots.md)を使う。
