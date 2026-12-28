@@ -300,11 +300,43 @@ def test_same_conditions_export_with_ungraded_and_unrecorded_values(tmp_path):
                changes=[(("agent", "sandbox", "response_model"), None), (("graded",), False)])
     # 条件がケース間で違うのは正常（ケースごとに bundle などが異なる）。
     run_record(tmp_path, "r1", case_id="ALG-002", changes=[(("bundle_sha256",), "9" * 64)])
+    # 空白だけの実応答モデル、sandbox がある場合の info.model、キー順は違いにしない。
+    run_record(tmp_path, "r3", changes=[
+        (("agent", "sandbox", "response_model"), "  "), (("agent", "info", "model"), "ignored"),
+        (("limits",), {"tool_calls": 10, "output_tokens": 100, "wall_seconds": 60})])
     result = export(tmp_path)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == snapshot(
-        **{"ALG-001": trials(True, 1, 1) + trials(False, 1, 1), "ALG-002": trials(True, 1, 1)},
+        **{"ALG-001": trials(True, 1, 1) + trials(False, 1, 1) + trials(True, 1, 1),
+           "ALG-002": trials(True, 1, 1)},
     )
+
+
+def generations(*models):
+    # 1 試行内で実応答モデルが割れると、sandbox の response_model は null になる。
+    return (("usage",), {"egress_responses": [{"response_model": model} for model in models]
+                         + [{"kind": "count_tokens", "response_model": "ignored"}]})
+
+
+@pytest.mark.parametrize("models", [("m-served", "other"), ("other",), ("other", None)])
+def test_response_models_in_generation_records_are_compared(tmp_path, models):
+    run_record(tmp_path, "r1")
+    run_record(tmp_path, "r2", changes=[(("agent", "sandbox", "response_model"), None),
+                                        generations(*models)])
+    assert_rejected(export(tmp_path), "mixed run conditions: ALG-001 (response_model)")
+
+
+def test_one_attempt_served_by_two_models_is_rejected(tmp_path):
+    run_record(tmp_path, "r1", changes=[(("agent", "sandbox", "response_model"), None),
+                                        generations("m-served", "other")])
+    assert_rejected(export(tmp_path), "mixed run conditions: ALG-001 (response_model)")
+
+
+def test_matching_generation_records_and_other_requests_are_accepted(tmp_path):
+    run_record(tmp_path, "r1", changes=[generations("m-served", "m-served", None)])
+    run_record(tmp_path, "r2", changes=[(("usage",), {"egress_responses": "broken"})])
+    result = export(tmp_path)
+    assert result.returncode == 0, result.stderr
 
 
 def test_verify_record_without_scoring_version_is_version_one(tmp_path):
@@ -326,7 +358,8 @@ def test_unverifiable_scoring_version_is_rejected(tmp_path, damage):
     assert_rejected(export(tmp_path), "verify.json is missing or does not match run.json")
 
 
-@pytest.mark.parametrize("content", [b"[]", b"{", b"\xff"])
+@pytest.mark.parametrize("content", [b"[]", b"{", b"\xff", b"[" * 100_000],
+                         ids=["array", "truncated", "not-utf8", "deep"])
 def test_verify_record_that_is_not_a_json_object_is_rejected(tmp_path, content):
     run = run_record(tmp_path, "r1", changes=[
         (("verify", "record_sha256"), hashlib.sha256(content).hexdigest())])

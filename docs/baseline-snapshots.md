@@ -16,7 +16,8 @@ python3 scripts/compare_baselines.py before-v1.json after-v1.json --alpha 0.05
 変換では、同じケース内で次の実行条件が一つにそろわない場合も終了コード `2` とし、ケースと項目名を出力する: `agent`（名前）、`model`（要求モデル）、`response_model`（実応答モデル）、`client`、`client_version`、`image`、`bundle_sha256`、`grader_tests_sha256`、`package`、`limits`、`scoring_version`。
 
 - 一部の記録にだけ項目がない場合は不一致とする。全記録にない項目は一致とみなすため、その条件は確認できていない。
-- `response_model` と `scoring_version` は、打ち切られた試行に残らないため、記録がある試行の間で照合する。
+- `response_model` と `scoring_version` は、記録がある値の間で照合する。打ち切られた試行などには残らないことがある。
+- `response_model` は `agent.sandbox.response_model` と `usage.egress_responses` の生成応答の両方から読む。1 試行内で実応答モデルが割れた場合も不一致とする。
 - `scoring_version` は `verify.json` から読む。`run.json` に採点の要約がある試行は `verify.json` が必要で、欠損やハッシュ不一致は変換に失敗する。版の記録がない `verify.json` は版 `1` とする。
 - ケースの間の違いと、上記以外の条件（agent の image ID、reasoning effort、CPU・メモリ、catalog など）は照合しない。
 

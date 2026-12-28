@@ -87,23 +87,32 @@ def read_scoring_version(run_dir, verify):
         raise ValueError("a graded run's verify.json is missing or does not match run.json") from None
 
 
+def response_models(record):
+    # 1 試行内で応答モデルが割れると sandbox の欄は null になるため、生成応答の記録も読む。
+    responses = _info_of(record, "usage", "egress_responses")
+    models = [_info_of(record, "agent", "sandbox", "response_model")]
+    if isinstance(responses, list):
+        models += [item.get("response_model") for item in responses
+                   if isinstance(item, dict) and "kind" not in item]
+    return [model for model in models if isinstance(model, str) and model.strip()]
+
+
 def run_conditions(run_dir, record):
     client, client_version = _client_identity(record)
-    conditions = {key: record.get(key) for key in
+    conditions = {key: [record.get(key)] for key in
                   ("image", "bundle_sha256", "grader_tests_sha256", "package", "limits")}
     conditions.update({
-        "agent": record["agent"]["name"],
-        "model": (_info_of(record, "agent", "sandbox", "model")
-                  or _info_of(record, "agent", "info", "model")),
-        "client": client,
-        "client_version": client_version,
+        "agent": [record["agent"]["name"]],
+        "model": [_info_of(record, "agent", "sandbox", "model")
+                  or _info_of(record, "agent", "info", "model")],
+        "client": [client],
+        "client_version": [client_version],
+        # 打ち切られた試行には実応答モデルや採点記録がないため、未記録は違いと扱わない。
+        "response_model": response_models(record),
+        "scoring_version": [],
     })
-    # 打ち切られた試行には実応答モデルや採点記録がないため、未記録は違いと扱わない。
-    response_model = _info_of(record, "agent", "sandbox", "response_model")
-    if isinstance(response_model, str) and response_model.strip():
-        conditions["response_model"] = response_model
     if record.get("verify") is not None:
-        conditions["scoring_version"] = read_scoring_version(run_dir, record["verify"])
+        conditions["scoring_version"] = [read_scoring_version(run_dir, record["verify"])]
     return conditions
 
 
@@ -111,7 +120,7 @@ def reject_mixed_conditions(cases):
     mixed = []
     for case, runs in sorted(cases.items()):
         fields = [field for field in CONDITION_FIELDS
-                  if len({json.dumps(run[field], sort_keys=True) for run in runs if field in run}) > 1]
+                  if len({json.dumps(value, sort_keys=True) for run in runs for value in run[field]}) > 1]
         if fields:
             mixed.append(f"{case} ({', '.join(fields)})")
     if mixed:
