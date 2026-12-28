@@ -188,23 +188,25 @@ def test_detected_regression_takes_priority_over_an_undetectable_case(tmp_path):
     assert report["detectable"] is False
     assert report["cases"]["large"]["pass_rate"]["detectable"] is True
     assert report["cases"]["small"]["pass_rate"]["detectable"] is False
-    assert "warning:" in result.stderr
+    assert result.stderr.strip().endswith(": small")
 
 
-def test_detectability_uses_both_sample_sizes(tmp_path):
-    sample = snapshot(**{f"c{i}": trials(True, 3, 1) for i in range(4)})
-    larger = snapshot(**{f"c{i}": trials(True, 20, 1) for i in range(4)})
-    result = compare(tmp_path, sample, larger)
+@pytest.mark.parametrize(("old_size", "new_size"), [(3, 20), (20, 3)])
+def test_detectability_uses_both_sample_sizes(tmp_path, old_size, new_size):
+    baseline = snapshot(**{f"c{i}": trials(True, old_size, 1) for i in range(4)})
+    current = snapshot(**{f"c{i}": trials(True, new_size, 1) for i in range(4)})
+    result = compare(tmp_path, baseline, current)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["detectable"] is True
 
 
 def test_monte_carlo_detectability_uses_the_reachable_p_value(tmp_path):
-    # 8 対 8 は抽出法になり、完全に分離した標本の p 値が到達できる最小値になる。
-    fast = snapshot(case=trials(True, 8, 1))
-    slow = snapshot(case=trials(True, 8, 2))
+    # 11 対 11 は抽出法になり、下限（完全に分離した標本の p 値）が 0.0001 を超える。
+    fast = snapshot(case=trials(True, 11, 1))
+    slow = snapshot(case=trials(True, 11, 2))
     separated = json.loads(compare(tmp_path, fast, slow).stdout)["cases"]["case"]["latency"]
     assert separated["permutation_method"] == "monte_carlo"
+    assert separated["p_value"] > 0.0001
     floor = 2 * separated["p_value"]
     for alpha, expected in ((floor, True), (floor * 0.999, False)):
         result = compare(tmp_path, fast, fast, "--alpha", repr(alpha))
