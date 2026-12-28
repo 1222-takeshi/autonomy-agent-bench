@@ -1,6 +1,7 @@
 """採点済みの実行結果から、ローカルでスナップショットを作成・比較する。"""
 
 import argparse
+import functools
 import itertools
 import json
 import math
@@ -126,6 +127,14 @@ def latency_test(old, new):
     return (extreme + 1) / (PERMUTATIONS + 1), probability_slower, "monte_carlo"
 
 
+@functools.lru_cache(maxsize=None)
+def min_p_values(old_size, new_size):
+    """試行数で決まる、合格率と所要時間の検定が到達できる最小 p 値を返す。"""
+    pass_rate = 1 / math.comb(old_size + new_size, new_size)
+    # 抽出法の下限は標本数で変わるため、完全に分離した標本を同じ検定にかけて求める。
+    return pass_rate, latency_test([0] * old_size, [1] * new_size)[0]
+
+
 def median_seconds(values):
     values = sorted(values)
     low = values[(len(values) - 1) // 2]
@@ -165,17 +174,22 @@ def compare(baseline, current, alpha):
             "p_value": p, "permutation_method": method,
         }
         cases[case] = {"pass_rate": pass_rate, "latency": latency}
-        tests.extend([(pass_rate, new_rate < old_rate), (latency, probability_slower > 0.5)])
+        pass_floor, latency_floor = min_p_values(len(old), len(new))
+        tests.extend([(pass_rate, new_rate < old_rate, pass_floor),
+                      (latency, probability_slower > 0.5, latency_floor)])
 
     # Holm 補正では順位ごとの補正値を累積最大値で単調にする。
     adjusted = 0.0
-    for rank, (metric, worse) in enumerate(sorted(tests, key=lambda test: test[0]["p_value"])):
+    for rank, (metric, worse, floor) in enumerate(sorted(tests, key=lambda test: test[0]["p_value"])):
         adjusted = max(adjusted, min(1.0, metric["p_value"] * (len(tests) - rank)))
         metric["adjusted_p_value"] = adjusted
         metric["regression"] = worse and adjusted <= alpha
+        # その検定だけが悪化した場合の補正倍率（検定数）でも alpha に届くか。
+        metric["detectable"] = floor * len(tests) <= alpha
     return {
         "schema_version": SCHEMA_VERSION, "comparison_id": baseline["comparison_id"],
-        "alpha": alpha, "cases": cases, "regression": any(metric["regression"] for metric, _ in tests),
+        "alpha": alpha, "cases": cases, "regression": any(metric["regression"] for metric, _, _ in tests),
+        "detectable": all(metric["detectable"] for metric, _, _ in tests),
     }
 
 
@@ -203,7 +217,13 @@ def main():
     except (ValueError, OSError, RecursionError) as exc:
         parser.error(str(exc) if isinstance(exc, ValueError) else "could not read run records")
     print(json.dumps(output, indent=2, allow_nan=False))
-    return int(output["regression"])
+    if not output["detectable"]:
+        names = ", ".join(case for case, metrics in output["cases"].items()
+                          if not all(metric["detectable"] for metric in metrics.values()))
+        print(f"warning: too few trials to detect a regression: {names}", file=sys.stderr)
+    if output["regression"]:
+        return 1
+    return 0 if output["detectable"] else 2
 
 
 if __name__ == "__main__":
