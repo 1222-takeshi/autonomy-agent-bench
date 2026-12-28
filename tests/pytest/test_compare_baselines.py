@@ -58,7 +58,7 @@ def test_improvement_and_small_samples_do_not_trigger(tmp_path):
         improved=trials(True, 4, 1), small=trials(False, 2, 1), same=baseline["cases"]["same"],
     )
     result = compare(tmp_path, baseline, current)
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
     report = json.loads(result.stdout)
     assert report["regression"] is False
     assert report["cases"]["improved"]["latency"]["p_value"] == 1
@@ -70,7 +70,7 @@ def test_adjustment_across_cases_and_custom_alpha(tmp_path):
     baseline = snapshot(a=trials(True, 4, 1), b=trials(True, 4, 1))
     current = snapshot(a=trials(False, 4, 1), b=trials(True, 4, 1))
     result = compare(tmp_path, baseline, current)
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
     assert json.loads(result.stdout)["cases"]["a"]["pass_rate"]["adjusted_p_value"] == pytest.approx(4 / 70)
     assert compare(tmp_path, baseline, current, "--alpha", "0.06").returncode == 1
 
@@ -148,3 +148,65 @@ def test_snapshot_from_runner_records(tmp_path):
     result = cli("--snapshot", tmp_path, "--comparison-id", "suite-v1")
     assert result.returncode == 2
     assert result.stdout == ""
+
+
+def suite(case_count, passed, count, duration):
+    return snapshot(**{f"c{index}": trials(passed, count, duration) for index in range(case_count)})
+
+
+@pytest.mark.parametrize(("case_count", "count", "status"), [
+    (4, 3, 2), (4, 4, 2), (4, 5, 1),
+    (1, 3, 2), (1, 4, 1),
+    (6, 5, 1), (7, 5, 2), (7, 6, 1),
+])
+def test_total_failure_is_never_reported_as_no_regression(tmp_path, case_count, count, status):
+    result = compare(tmp_path, suite(case_count, True, count, 1), suite(case_count, False, count, 100))
+    assert result.returncode == status, result.stdout[:200]
+    report = json.loads(result.stdout)
+    assert report["detectable"] is (status == 1)
+    assert report["regression"] is (status == 1)
+    for outcomes in report["cases"].values():
+        assert outcomes["pass_rate"]["detectable"] is (status == 1)
+        assert outcomes["latency"]["detectable"] is (status == 1)
+    assert ("warning:" in result.stderr) is (status == 2)
+
+
+def test_five_trials_of_an_unchanged_suite_report_no_regression(tmp_path):
+    sample = suite(4, True, 5, 1)
+    result = compare(tmp_path, sample, sample)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["detectable"] is True
+
+
+def test_detected_regression_takes_priority_over_an_undetectable_case(tmp_path):
+    baseline = snapshot(large=trials(True, 20, 1), small=trials(True, 2, 1))
+    current = snapshot(large=trials(False, 20, 1), small=trials(True, 2, 1))
+    result = compare(tmp_path, baseline, current)
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)
+    assert report["detectable"] is False
+    assert report["cases"]["large"]["pass_rate"]["detectable"] is True
+    assert report["cases"]["small"]["pass_rate"]["detectable"] is False
+    assert "warning:" in result.stderr
+
+
+def test_detectability_uses_both_sample_sizes(tmp_path):
+    sample = snapshot(**{f"c{i}": trials(True, 3, 1) for i in range(4)})
+    larger = snapshot(**{f"c{i}": trials(True, 20, 1) for i in range(4)})
+    result = compare(tmp_path, sample, larger)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["detectable"] is True
+
+
+def test_monte_carlo_detectability_uses_the_reachable_p_value(tmp_path):
+    # 8 対 8 は抽出法になり、完全に分離した標本の p 値が到達できる最小値になる。
+    fast = snapshot(case=trials(True, 8, 1))
+    slow = snapshot(case=trials(True, 8, 2))
+    separated = json.loads(compare(tmp_path, fast, slow).stdout)["cases"]["case"]["latency"]
+    assert separated["permutation_method"] == "monte_carlo"
+    floor = 2 * separated["p_value"]
+    for alpha, expected in ((floor, True), (floor * 0.999, False)):
+        result = compare(tmp_path, fast, fast, "--alpha", repr(alpha))
+        latency = json.loads(result.stdout)["cases"]["case"]["latency"]
+        assert latency["detectable"] is expected, alpha

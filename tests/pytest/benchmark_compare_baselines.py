@@ -25,7 +25,7 @@ def snapshot(count, normal_passes, reduced_passes, current):
 
 
 def main():
-    for count, normal_passes, reduced_passes, expected_status in ((4, 4, 0, 0), (200, 160, 90, 1)):
+    for count, normal_passes, reduced_passes, expected_status in ((4, 4, 0, 2), (200, 160, 90, 1)):
         with tempfile.TemporaryDirectory() as directory:
             old = Path(directory) / "baseline.json"
             new = Path(directory) / "current.json"
