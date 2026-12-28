@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -212,3 +213,122 @@ def test_monte_carlo_detectability_uses_the_reachable_p_value(tmp_path):
         result = compare(tmp_path, fast, fast, "--alpha", repr(alpha))
         latency = json.loads(result.stdout)["cases"]["case"]["latency"]
         assert latency["detectable"] is expected, alpha
+
+
+def run_record(root, run_id, case_id="ALG-001", status="pass", scoring_version=5, changes=()):
+    """bench.run が保存する形の run.json と verify.json を作る。"""
+    record = {
+        "schema_version": 1, "status": status, "duration_seconds": 1,
+        "case_id": case_id, "run_id": run_id, "graded": True,
+        "image": "sha256:" + "1" * 64, "bundle_sha256": "2" * 64,
+        "grader_tests_sha256": "3" * 64, "package": "pkg",
+        "limits": {"wall_seconds": 60, "output_tokens": 100, "tool_calls": 10},
+        "agent": {"name": "a", "info": {}, "sandbox": {
+            "client": "codex", "client_version": "1.0.0", "model": "m", "response_model": "m-served"}},
+        "verify": None,
+    }
+    run = root / case_id / run_id
+    run.mkdir(parents=True)
+    if scoring_version is not False:
+        verify = {"status": status}
+        if scoring_version is not None:
+            verify["scoring_version"] = scoring_version
+        content = json.dumps(verify).encode()
+        (run / "verify.json").write_bytes(content)
+        record["verify"] = {"record_sha256": hashlib.sha256(content).hexdigest()}
+    for path, value in changes:
+        target = record
+        for key in path[:-1]:
+            target = target[key]
+        if value is None:
+            del target[path[-1]]
+        else:
+            target[path[-1]] = value
+    (run / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    return run
+
+
+def export(root):
+    return cli("--snapshot", root, "--comparison-id", "suite-v1")
+
+
+def assert_rejected(result, message):
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert result.stderr.strip().endswith(message), result.stderr
+
+
+@pytest.mark.parametrize(("field", "path", "value"), [
+    ("agent", ("agent", "name"), "b"),
+    ("model", ("agent", "sandbox", "model"), "other"),
+    ("response_model", ("agent", "sandbox", "response_model"), "other"),
+    ("client", ("agent", "sandbox", "client"), "opencode"),
+    ("client_version", ("agent", "sandbox", "client_version"), "2.0.0"),
+    ("image", ("image",), "sha256:" + "9" * 64),
+    ("bundle_sha256", ("bundle_sha256",), "9" * 64),
+    ("grader_tests_sha256", ("grader_tests_sha256",), "9" * 64),
+    ("package", ("package",), "other"),
+    ("limits", ("limits", "wall_seconds"), 61),
+    ("image", ("image",), None),
+])
+def test_mixed_conditions_in_a_case_are_rejected(tmp_path, field, path, value):
+    run_record(tmp_path, "r1")
+    run_record(tmp_path, "r2", changes=[(path, value)])
+    assert_rejected(export(tmp_path), f"mixed run conditions: ALG-001 ({field})")
+
+
+def test_every_differing_field_and_case_is_named(tmp_path):
+    for case_id in ("ALG-001", "ALG-002"):
+        run_record(tmp_path, "r1", case_id=case_id)
+    run_record(tmp_path, "r2", changes=[(("image",), "x"), (("package",), "x")])
+    run_record(tmp_path, "r2", case_id="ALG-002", scoring_version=4)
+    assert_rejected(export(tmp_path),
+                    "mixed run conditions: ALG-001 (image, package); ALG-002 (scoring_version)")
+
+
+def test_model_from_agent_info_is_compared(tmp_path):
+    for run_id, model in (("r1", "m"), ("r2", "other")):
+        run_record(tmp_path, run_id, changes=[(("agent", "sandbox"), None),
+                                              (("agent", "info"), {"model": model})])
+    assert_rejected(export(tmp_path), "mixed run conditions: ALG-001 (model)")
+
+
+def test_same_conditions_export_with_ungraded_and_unrecorded_values(tmp_path):
+    run_record(tmp_path, "r1")
+    # 打ち切られた試行は採点記録と実応答モデルがないが、条件が違うとは扱わない。
+    run_record(tmp_path, "r2", status="task_fail", scoring_version=False,
+               changes=[(("agent", "sandbox", "response_model"), None), (("graded",), False)])
+    # 条件がケース間で違うのは正常（ケースごとに bundle などが異なる）。
+    run_record(tmp_path, "r1", case_id="ALG-002", changes=[(("bundle_sha256",), "9" * 64)])
+    result = export(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == snapshot(
+        **{"ALG-001": trials(True, 1, 1) + trials(False, 1, 1), "ALG-002": trials(True, 1, 1)},
+    )
+
+
+def test_verify_record_without_scoring_version_is_version_one(tmp_path):
+    run_record(tmp_path, "r1", scoring_version=None)
+    run_record(tmp_path, "r2", scoring_version=1)
+    assert export(tmp_path).returncode == 0
+    run_record(tmp_path, "r3", scoring_version=5)
+    assert_rejected(export(tmp_path), "mixed run conditions: ALG-001 (scoring_version)")
+
+
+@pytest.mark.parametrize("damage", [
+    lambda run: (run / "verify.json").write_text('{"scoring_version": 5}', encoding="utf-8"),
+    lambda run: (run / "verify.json").rename(run / "moved.json"),
+    lambda run: ((run / "verify.json").rename(run / "moved.json"),
+                 (run / "verify.json").symlink_to("moved.json")),
+])
+def test_unverifiable_scoring_version_is_rejected(tmp_path, damage):
+    damage(run_record(tmp_path, "r1"))
+    assert_rejected(export(tmp_path), "verify.json is missing or does not match run.json")
+
+
+@pytest.mark.parametrize("content", [b"[]", b"{", b"\xff"])
+def test_verify_record_that_is_not_a_json_object_is_rejected(tmp_path, content):
+    run = run_record(tmp_path, "r1", changes=[
+        (("verify", "record_sha256"), hashlib.sha256(content).hexdigest())])
+    (run / "verify.json").write_bytes(content)
+    assert_rejected(export(tmp_path), "verify.json is missing or does not match run.json")
