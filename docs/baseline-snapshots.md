@@ -1,6 +1,6 @@
 # ベンチマークの回帰比較
 
-[スナップショット v1 の JSON Schema](../schemas/baseline-snapshot-v1.schema.json) は、ケースごとに採点済み試行の合否と `duration_seconds`（秒）を保持する。比較対象のケース、入力・採点の版、実行条件を確認し、意図した変更点以外がそろう実行に同じ `comparison_id` を割り当てる。各試行は独立に実行し、同じ試行の重複を避ける。試行数が異なる場合も比較できる。CLI が照合するのは比較 ID とケース集合なので、実行条件の確認には元の記録を使う。
+[スナップショット v1 の JSON Schema](../schemas/baseline-snapshot-v1.schema.json) は、ケースごとに採点済み試行の合否と `duration_seconds`（秒）を保持する。比較対象のケース、入力・採点の版、実行条件を確認し、意図した変更点以外がそろう実行に同じ `comparison_id` を割り当てる。各試行は独立に実行し、同じ試行の重複を避ける。試行数が異なる場合も比較できる。2 つのスナップショットの比較で CLI が照合するのは比較 ID とケース集合なので、版の間の実行条件の確認には元の記録を使う。
 
 [runner の出力](runner.md)から、構成ごとに用意した `runs` ディレクトリをスナップショットへ変換する。元の記録とスナップショットはローカルで保管し、再実行では新しいファイルを使う。
 
@@ -12,6 +12,14 @@ python3 scripts/compare_baselines.py before-v1.json after-v1.json --alpha 0.05
 ```
 
 変換には採点済みの `pass`、`task_fail`、`invalid_submission` を使い、後者二つを不合格として数える。未完了、`infra_error`、所要時間の欠損がある場合は変換が失敗する。手元に採点済みの試行データがある場合は、スキーマに沿って JSON を作成して比較できる。
+
+変換では、同じケース内で次の実行条件が一つにそろわない場合も終了コード `2` とし、ケースと項目名を出力する: `agent`（名前）、`model`（要求モデル）、`response_model`（実応答モデル）、`client`、`client_version`、`image`、`bundle_sha256`、`grader_tests_sha256`、`package`、`limits`、`scoring_version`。
+
+- 一部の記録にだけ項目がない場合は不一致とする。全記録にない項目は一致とみなすため、その条件は確認できていない。
+- `response_model` と `scoring_version` は、記録がある値の間で照合する。打ち切られた試行などには残らないことがある。
+- `response_model` は `agent.sandbox.response_model` と `usage.egress_responses` の生成応答の両方から読む。1 試行内で実応答モデルが割れた場合も不一致とする。
+- `scoring_version` は `verify.json` から読む。`run.json` に採点の要約がある試行は `verify.json` が必要で、欠損やハッシュ不一致は変換に失敗する。版の記録がない `verify.json` は版 `1` とする。
+- ケースの間の違いと、上記以外の条件（agent の image ID、reasoning effort、CPU・メモリ、catalog など）は照合しない。
 
 - **合格率**は Fisher の正確確率検定で低下を検定する。合格数、分母、変化量（パーセントポイント）を出力する。
 - **所要時間**は全採点済み試行を使い、Mann–Whitney の順位和を片側の置換検定で比較する。中央値（秒）と、無作為に選んだ新試行が旧試行より遅い割合（同値は 0.5 として加算）を出力する。全試行が同値なら p 値は 1。割付が 9,999 通り以下なら全列挙し、それを超える場合は固定シードで 9,999 回抽出する。後者の最小 p 値は 0.0001。

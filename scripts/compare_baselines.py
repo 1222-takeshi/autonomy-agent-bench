@@ -2,6 +2,7 @@
 
 import argparse
 import functools
+import hashlib
 import itertools
 import json
 import math
@@ -11,11 +12,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.report import SCORED_STATUSES, load_runs
+from bench.report import SCORED_STATUSES, _client_identity, _info_of, load_runs
 
 SCHEMA_VERSION = 1
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PERMUTATIONS = 9_999
+CONDITION_FIELDS = (
+    "agent", "model", "response_model", "client", "client_version", "image", "bundle_sha256",
+    "grader_tests_sha256", "package", "limits", "scoring_version",
+)
 
 
 def unique_object(pairs):
@@ -67,10 +72,66 @@ def read_snapshot(path, label):
         raise ValueError(f"{label}: {exc}") from None
 
 
+def read_scoring_version(run_dir, verify):
+    # run.json の要約には版がないので、ハッシュで結び付いた verify.json から読む。
+    path = run_dir / "verify.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != verify["record_sha256"]:
+            raise ValueError
+        # 版の記録がない verify.json は版 1（docs/verify.md）。
+        return json.loads(content.decode("utf-8")).get("scoring_version", 1)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise ValueError("a graded run's verify.json is missing or does not match run.json") from None
+
+
+def response_models(record):
+    # 1 試行内で応答モデルが割れると sandbox の欄は null になるため、生成応答の記録も読む。
+    responses = _info_of(record, "usage", "egress_responses")
+    models = [_info_of(record, "agent", "sandbox", "response_model")]
+    if isinstance(responses, list):
+        models += [item.get("response_model") for item in responses
+                   if isinstance(item, dict) and "kind" not in item]
+    return [model for model in models if isinstance(model, str) and model.strip()]
+
+
+def run_conditions(run_dir, record):
+    client, client_version = _client_identity(record)
+    conditions = {key: [record.get(key)] for key in
+                  ("image", "bundle_sha256", "grader_tests_sha256", "package", "limits")}
+    conditions.update({
+        "agent": [record["agent"]["name"]],
+        "model": [_info_of(record, "agent", "sandbox", "model")
+                  or _info_of(record, "agent", "info", "model")],
+        "client": [client],
+        "client_version": [client_version],
+        # 打ち切られた試行には実応答モデルや採点記録がないため、未記録は違いと扱わない。
+        "response_model": response_models(record),
+        "scoring_version": [],
+    })
+    if record.get("verify") is not None:
+        conditions["scoring_version"] = [read_scoring_version(run_dir, record["verify"])]
+    return conditions
+
+
+def reject_mixed_conditions(cases):
+    mixed = []
+    for case, runs in sorted(cases.items()):
+        fields = [field for field in CONDITION_FIELDS
+                  if len({json.dumps(value, sort_keys=True) for run in runs for value in run[field]}) > 1]
+        if fields:
+            mixed.append(f"{case} ({', '.join(fields)})")
+    if mixed:
+        raise ValueError("mixed run conditions: " + "; ".join(mixed))
+
+
 def snapshot_runs(root, comparison_id):
     if not root.is_dir():
         raise ValueError("runs directory does not exist")
     cases = {}
+    conditions = {}
     for run in load_runs(root):
         case = run["case_id"]
         record = run["record"]
@@ -81,7 +142,11 @@ def snapshot_runs(root, comparison_id):
             "passed": run["status"] == "pass",
             "duration_seconds": record.get("duration_seconds"),
         })
-    return validate_snapshot({"schema_version": SCHEMA_VERSION, "comparison_id": comparison_id, "cases": cases})
+        conditions.setdefault(case, []).append(run_conditions(root / case / run["run_id"], record))
+    snapshot = validate_snapshot(
+        {"schema_version": SCHEMA_VERSION, "comparison_id": comparison_id, "cases": cases})
+    reject_mixed_conditions(conditions)
+    return snapshot
 
 
 def fisher_upper_tail(old_pass, old_size, new_pass, new_size):
