@@ -15,7 +15,7 @@
 
 ```sh
 python3 -m bench.verify \
-    --image ros:humble@sha256:<digest> \
+    --image sha256:<採点 image の ID> \
     --workspace <workspace> \
     --package <package> \
     [--tests <grader_test_dir>] \
@@ -24,7 +24,10 @@ python3 -m bench.verify \
     [--timeout 1800] [--memory 8g] [--cpus 4]
 ```
 
-- `--image` は digest 固定の `ros:humble-ros-base` を渡す。タグだけでは起動しない設計にする。
+- `--image` には採点 image の ID を `sha256:<64桁>` の形で渡す。採点 image は、`cases/env/` の Dockerfile で
+  `ros:humble-ros-base` を土台に構築したもので、土台の image そのものではない。[runner](runner.md) は catalog の
+  `runtime.image`（`<name>@sha256:<64桁>`）から ID の部分を取り出して渡す。このツール自体は値の形式を検査せず
+  `docker run` に渡すため、直接実行するときはタグではなく ID を指定する。
 - `--workspace` は `src/` を含む colcon ワークスペースのルート。入力ディレクトリは変更しない。
 - `--tests` を渡すと、その中のファイルをパッケージの `src/**/<package>/test/` へ配置する。
   サブディレクトリ構成を相対パスのまま保ち（`tests/src/a.cpp` → `<package>/test/src/a.cpp`）、
