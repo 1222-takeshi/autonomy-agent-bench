@@ -65,7 +65,7 @@ The benchmark records the explanation of the cause, functional pass/fail, regres
 
 ## Usage
 
-Requires Python 3.10 or later. The static checks below use only the standard library, except for the baseline comparison test (`tests/pytest/test_compare_baselines.py`), which needs pytest 9.1.0 ([setup, in Japanese](docs/baseline-snapshots.md#出力と終了コード)). The commands currently perform static catalog checks and do not run models, ROS, or cases. Running cases additionally needs Docker and the case images ([building them with `build-images`, in Japanese](docs/portable-host.md#ネイティブイメージの構築)). Building the INT-001 image also needs Autoware interface specs that you prepare yourself, and isolated live-model runs need Docker Engine 28 or later ([sandbox, in Japanese](docs/sandbox.md)).
+Requires Python 3.10 or later. The static checks below use only the standard library. Separately, the baseline comparison test (`tests/pytest/test_compare_baselines.py`), which needs pytest 9.1.0 ([setup, in Japanese](docs/baseline-snapshots.md#出力と終了コード)). The commands currently perform static catalog checks and do not run models, ROS, or cases. Running cases additionally needs the non-public bundles and scoring tests, Docker, and the case images ([building them with `build-images`, in Japanese](docs/portable-host.md#ネイティブイメージの構築)). Building the INT-001 image also needs Autoware interface specs that you prepare yourself, and isolated live-model runs need Docker Engine 28 or later ([sandbox, in Japanese](docs/sandbox.md)).
 
 ```sh
 python3 -m bench.catalog cases/catalog.json

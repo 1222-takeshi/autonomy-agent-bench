@@ -51,7 +51,7 @@ Autoware等の自動運転ソフトウェアを調査・修正・拡張するLLM
 
 ## 使い方
 
-Python 3.10以上。以下の静的な検査は標準ライブラリのみ。ただし回帰比較のテスト（`tests/pytest/test_compare_baselines.py`）には pytest 9.1.0 が必要（[導入手順](baseline-snapshots.md#出力と終了コード)）。現時点のコマンドは静的な台帳検査であり、モデル・ROS・ケースを実行しない。ケースの実行には、ほかに Docker とケースの image（[`build-images` での構築](portable-host.md#ネイティブイメージの構築)）が必要。INT-001 の image の構築には利用者が準備する Autoware の interface specs も必要で、実モデルの[隔離実行](sandbox.md)には Docker Engine 28 以降が必要。
+Python 3.10以上。以下の静的な検査は標準ライブラリのみ。別途、回帰比較のテスト（`tests/pytest/test_compare_baselines.py`）には pytest 9.1.0 が必要（[導入手順](baseline-snapshots.md#出力と終了コード)）。現時点のコマンドは静的な台帳検査であり、モデル・ROS・ケースを実行しない。ケースの実行には、ほかに非公開の bundle と採点テスト、Docker、ケースの image（[`build-images` での構築](portable-host.md#ネイティブイメージの構築)）が必要。INT-001 の image の構築には利用者が準備する Autoware の interface specs も必要で、実モデルの[隔離実行](sandbox.md)には Docker Engine 28 以降が必要。
 
 ```sh
 python3 -m bench.catalog cases/catalog.json
