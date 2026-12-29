@@ -33,7 +33,7 @@ python3 -m bench.host_env build-images --catalog cases/catalog.json --base-image
 
 | 対象 | 取得元 | 版の固定と検証 |
 |---|---|---|
-| 採点 image（4件） | コンテナレジストリ（土台。呼び出し側が渡す `ros:humble-ros-base` の digest）、apt のリポジトリ（追加パッケージ） | 土台は `build-images` が digest 指定を要求する。apt パッケージは版を固定せず、版指定は無い |
+| 採点 image（4件） | コンテナレジストリ（土台。呼び出し側が渡す `ros:humble-ros-base` の digest）、apt のリポジトリ（追加パッケージ） | 土台は `build-images` が digest 指定を要求する。apt パッケージは版を固定しない |
 | INT-001 の specs | `--autoware-specs-dir` に利用者が準備 | 内容と source revision は自動で照合しない。symlink は拒否する |
 | Node.js 22.17.1（Claude Code・OpenCode） | nodejs.org | 版を固定し、tarball を SHA-256 で検証 |
 | Claude Code 2.1.293 | npm | 版を指定。Dockerfile での checksum 指定はない |
