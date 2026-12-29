@@ -6,6 +6,7 @@ public repoのCIはGitHub-hosted `ubuntu-24.04`で実行する。
 ## Runner
 
 - mainへのpush、PR、`workflow_dispatch`で検査する。jobは10分で打ち切る。
+- `tests/pytest/test_compare_baselines.py` は、job内のvenvに `pytest==9.1.0` を入れて実行する。手元での導入手順は[回帰比較](baseline-snapshots.md#出力と終了コード)を参照。
 - `contents: read`、checkoutのSHA固定、credential非保持を継続する。秘密情報を必要とするstepはない。
 - forkからのPRもGitHub-hosted上で実行する。`pull_request_target`は使わない。
 - private時の専用self-hosted runnerは公開前に登録解除・停止する。public repoへ再登録しない。
