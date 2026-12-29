@@ -65,7 +65,7 @@ The benchmark records the explanation of the cause, functional pass/fail, regres
 
 ## Usage
 
-Requires Python 3.10 or later and uses only the standard library, except for the baseline comparison test (`tests/pytest/test_compare_baselines.py`), which needs pytest 9.1.0 ([setup, in Japanese](docs/baseline-snapshots.md#出力と終了コード)). The commands currently perform static catalog checks and do not run models, ROS, or cases.
+Requires Python 3.10 or later. The static checks below use only the standard library, except for the baseline comparison test (`tests/pytest/test_compare_baselines.py`), which needs pytest 9.1.0 ([setup, in Japanese](docs/baseline-snapshots.md#出力と終了コード)). The commands currently perform static catalog checks and do not run models, ROS, or cases. Running cases additionally needs Docker and the case images ([building them with `build-images`, in Japanese](docs/portable-host.md#ネイティブイメージの構築)). Building the INT-001 image also needs Autoware interface specs that you prepare yourself, and isolated live-model runs need Docker Engine 28 or later ([sandbox, in Japanese](docs/sandbox.md)).
 
 ```sh
 python3 -m bench.catalog cases/catalog.json
@@ -84,7 +84,7 @@ The last command passes because all cases are ready. Passing `--require-ready` d
 - [docs/runner.md](docs/runner.md): runner that gives an agent one attempt at a ready case, checks the edit scope, budget, and tampering, grades the attempt, and records the run.
 - [docs/sandbox.md](docs/sandbox.md): launcher and relay for running a live model agent in a container whose outbound access is limited to the model endpoint.
 - `bench/catalog.py` / `tests/`: metadata checks and normal, edge, invalid-input, and regression tests.
-- GitHub-hosted CI checks tests, the catalog, Python syntax, and whitespace in diffs. It does not start ROS or models. See [CI operations](docs/ci.md).
+- GitHub-hosted CI runs the unit tests and the pytest baseline comparison test, and checks the catalog, Python syntax, the baseline snapshot schema JSON, and whitespace in diffs. It does not start ROS or models. See [CI operations](docs/ci.md).
 
 Each case was promoted to ready after its pinned source, environment, isolated execution, reference fix, incorrect fix, and regression checks were prepared.
 Candidate bundles, scoring tests, reference fixes, and verification records are kept outside the repository. The catalog records only SHA256 hashes for them.
