@@ -65,7 +65,7 @@ The benchmark records the explanation of the cause, functional pass/fail, regres
 
 ## Usage
 
-Requires Python 3.10 or later and uses only the standard library. The commands currently perform static catalog checks and do not run models, ROS, or cases.
+Requires Python 3.10 or later and uses only the standard library, except for the baseline comparison test (`tests/pytest/test_compare_baselines.py`), which needs pytest 9.1.0 ([setup, in Japanese](docs/baseline-snapshots.md#出力と終了コード)). The commands currently perform static catalog checks and do not run models, ROS, or cases.
 
 ```sh
 python3 -m bench.catalog cases/catalog.json
