@@ -29,6 +29,17 @@ python3 -m bench.host_env build-images --catalog cases/catalog.json --base-image
 
 採点imageはcatalogのrepositoryに `:native` を付け、agentは `aab/agent-<agent>:<case_lower>-native` に作る。agentのBASE_IMAGEはその採点image。`--write-catalog` は構築完了後の実image IDとplatformで別のcatalogを生成する。dry-runではDocker呼び出しもcatalog書き込みも行わない。ベースdigestの固定だけではapt/npmを含む再ビルドの同一IDは保証できないため、実image IDと保存版を記録する。
 
+### 構築時の取得元と検証
+
+| 対象 | 取得元 | 版の固定と検証 |
+|---|---|---|
+| 採点 image | 土台は呼び出し側が渡す `ros:humble-ros-base`。追加パッケージは apt | 土台は `build-images` が `@sha256:` の digest 指定を要求する。apt の版は固定しない |
+| INT-001 の specs | `--autoware-specs-dir` に利用者が準備 | 内容と source revision は自動で照合しない。symlink は拒否する |
+| Node.js 22.17.1（Claude Code・OpenCode） | nodejs.org | 版を固定し、tarball を SHA-256 で検証 |
+| Claude Code 2.1.293 | npm | 版を指定。Dockerfile での checksum 指定はない |
+| OpenCode 2.5.1 | npm（`@opencode/cli`） | 版を指定。Dockerfile での checksum 指定はない |
+| Codex CLI 0.174.0 | GitHub Releases（`openai/codex`） | 版を固定し、tarball を SHA-256 で検証 |
+
 ## 既存ローカルimageからcatalogを生成する
 
 ```sh

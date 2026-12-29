@@ -34,6 +34,7 @@ agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m
   - 土台は採点 image で、ROS 2 と colcon を含む。
   - Node と Claude Code の版を固定し、Node の tarball は SHA256 で検証する。
 - ビルドの前に、`BASE_IMAGE` に渡すタグが catalog の image ID を指すことを確かめる。
+- 各クライアントと採点 image の取得元・検証は[構築時の取得元と検証](portable-host.md#構築時の取得元と検証)を参照。
 
 ### Codex CLI
 
