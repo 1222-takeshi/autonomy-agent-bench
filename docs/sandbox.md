@@ -32,7 +32,7 @@ agent 定義の `argv` を launcher にする。`bench.run` は、Python の `-m
 - `--agent-image` の `{case}` は、実行するケースの ID を小文字にしたものに置き換わる（例: `aab/agent-claude:feat-001`）。ケースごとに採点 image が違うため、agent の image もケースごとに作る。
 - agent の image は `cases/env/agent-claude/Dockerfile` から、そのケースの採点 image を `BASE_IMAGE` にして作る。
   - 土台は採点 image で、ROS 2 と colcon を含む。
-  - Node と Claude Code の版を固定し、Node の tarball は SHA256 で検証する。
+  - Node.js 22.17.1 と Claude Code 2.1.293 の版を固定し、Node の tarball は SHA256 で検証する。Claude Code は npm から版を指定して入れ、Dockerfile での checksum 指定はない。
 - ビルドの前に、`BASE_IMAGE` に渡すタグが catalog の image ID を指すことを確かめる。
 - 各クライアントと採点 image の取得元・検証は[構築時の取得元と検証](portable-host.md#構築時の取得元と検証)を参照。
 
