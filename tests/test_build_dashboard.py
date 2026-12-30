@@ -107,12 +107,12 @@ class DashboardTests(unittest.TestCase):
     def test_escapes_labels_and_discards_unrelated_fields(self):
         payload = '<img src="https://example.invalid/data" onerror="boom">'
         # 印の規則名とパスは集計の件数に含まれない。行に混ざっても出力しない。
-        flags = [{"rule": "private-rule", "path": payload}]
+        flags = [{"rule": "private-rule", "path": "private-flag-path"}]
         html = build_html([row(category=payload, response_model=payload, argv=["private-argv"],
                                review_flags=flags, review_flagged=1, review_checked=1)],
                           note=payload)
         self.assertIn("&lt;img", html)
-        for forbidden in ("<img", "<script", "<link", "private-argv", "private-rule"):
+        for forbidden in ("<img", "<script", "<link", "private-argv", "private-rule", "private-flag-path"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, html)
 
