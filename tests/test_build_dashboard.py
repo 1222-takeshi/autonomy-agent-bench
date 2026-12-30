@@ -143,6 +143,17 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("ALG-001 · 66.7% · 2/3 · review flags 2/4 runs</title></circle>", html)
         self.assertIn("FEAT-001 · 66.7% · 2/3</title></circle>", html)
 
+    def test_review_flags_stay_with_their_own_configuration(self):
+        html = build_html([
+            row(review_flagged=1, review_checked=1),
+            row(client_version="2.0", review_flagged=0, review_checked=1),
+        ])
+        for counts in ("1/1", "0/1"):
+            review = f"<small>review flags {counts} runs</small>"
+            with self.subTest(counts=counts):
+                self.assertEqual(html.count(f"66.7% · 2/3{review}</td>"), 1)
+                self.assertEqual(html.count(f"66.7% · 2/3{review}</span>"), 1)
+
     def test_rows_without_review_checks_leave_the_page_unchanged(self):
         expected = build_html([row()])
         self.assertNotIn("review flag", expected)
