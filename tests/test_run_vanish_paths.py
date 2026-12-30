@@ -29,6 +29,13 @@ elif mode == "unsearchable_dir":
     os.mkdir("src/pkg/src/d")
     open("src/pkg/src/d/b.cpp", "w").write("x\n")
     os.chmod("src/pkg/src/d", 0o600)
+elif mode in ("deep", "deep_empty"):
+    os.chdir("src/pkg/src")
+    for _ in range(1100):
+        os.mkdir("d")
+        os.chdir("d")
+    if mode == "deep":
+        open("b.cpp", "w").write("x\n")
 elif mode in ("long_path", "long_dir"):
     os.chdir("src/pkg/src")
     name = "n" * 200
@@ -44,6 +51,17 @@ elif mode in ("long_path", "long_dir"):
         os.chdir("e" * 200)
         open("g", "w").write("x\n")
 '''
+
+
+def _remove_chain(top):
+    """Remove the ``d/d/.../d`` chain; ``shutil.rmtree`` recurses once per level."""
+    chain = [top]
+    while os.path.isdir(os.path.join(chain[-1], "d")):
+        chain.append(os.path.join(chain[-1], "d"))
+    if os.path.lexists(os.path.join(chain[-1], "b.cpp")):
+        os.remove(os.path.join(chain[-1], "b.cpp"))
+    for path in reversed(chain[1:]):
+        os.rmdir(path)
 
 
 @unittest.skipUnless(sys.platform == "linux", "needs POSIX permissions and PATH_MAX")
@@ -101,6 +119,23 @@ class VanishingRunTests(RunnerCase):
         self.addCleanup(lambda: locked.is_dir() and locked.chmod(0o755))
         self.assert_recorded_violation("unsearchable_dir", "src/pkg/src/d/b.cpp")
 
+    def deep_case(self, mode):
+        top = self.runs / "ALG-001" / mode / "workspace" / "src" / "pkg" / "src"
+        self.addCleanup(_remove_chain, str(top))
+        self.cli(mode, run_id=mode)
+        record = self.record()
+        cut = "src/pkg/src" + "/d" * (workspace.MAX_DIR_DEPTH - 2)
+        self.assertEqual((record["status"], record["violations"]), ("invalid_submission", [cut]))
+        self.assertEqual([run["complete"] for run in report.load_runs(self.runs)], [True])
+        self.assertIn("Non-regular file %s\n" % cut,
+                      (self.run_dir / "changes.patch").read_text(encoding="utf-8"))
+
+    def test_deep_directories_are_recorded(self):
+        self.deep_case("deep")
+
+    def test_deep_empty_directories_are_recorded(self):
+        self.deep_case("deep_empty")
+
     def long_case(self, mode, leaf):
         code, record = self.run_mode(mode)
         self.assertEqual((code, record["status"], record["status_reason"]),
@@ -117,6 +152,18 @@ class VanishingRunTests(RunnerCase):
         # The runner cannot list such a directory, so its files are not in ``changes``.
         self.run_mode("long_dir")
         self.assertEqual([run["complete"] for run in report.load_runs(self.runs)], [True])
+
+
+class DepthLimitTests(RunnerCase):
+    def test_limit_is_the_number_of_directory_levels(self):
+        root = self.tmp / "tree"
+        limit = workspace.MAX_DIR_DEPTH
+        deepest = root.joinpath(*["d"] * limit)
+        deepest.mkdir(parents=True)
+        (deepest / "in").write_bytes(b"x")
+        self.assertEqual(list(workspace.snapshot(root)), ["d/" * limit + "in"])
+        (deepest / "over").mkdir()
+        self.assertEqual(workspace.snapshot(root)["d/" * limit + "over"], "special")
 
 
 class OrdinaryCandidateTests(RunnerCase):

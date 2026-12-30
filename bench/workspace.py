@@ -20,6 +20,7 @@ from pathlib import Path
 IGNORED_TOP = frozenset({"build", "install", "log"})   # colcon outputs, ignored only at the workspace root
 IGNORED_ANY = frozenset({".git"})                       # ignored at any depth
 PATCH_MAX_BYTES = 256 * 1024                            # cap on a single file's bytes before skipping its diff
+MAX_DIR_DEPTH = 100   # deeper directories are recorded as special; recursive walks and mkdir fail near 1000
 
 # 採点は対象コードと同じプロセスで動くので、改変は防ぎ切れない。以下は人が差分を確認するための印の規則。
 REVIEW_MAX_BYTES = 2_000_000
@@ -140,7 +141,9 @@ def snapshot(root) -> dict:
 
     Directories named ``IGNORED_TOP`` are skipped only at the workspace root;
     ``IGNORED_ANY`` directories are skipped at any depth. Directory symlinks are
-    recorded but never followed; empty directories do not appear.
+    recorded but never followed; empty directories do not appear. A directory
+    more than ``MAX_DIR_DEPTH`` levels down is recorded as ``special`` and not
+    entered.
     """
     root = Path(root)
     result = {}
@@ -153,6 +156,8 @@ def snapshot(root) -> dict:
             full = os.path.join(dirpath, d)
             if os.path.islink(full):
                 result[_rel(root, full)] = "symlink"
+            elif _rel(root, full).count("/") >= MAX_DIR_DEPTH:
+                result[_rel(root, full)] = "special"
             else:
                 real_dirs.append(d)
         dirnames[:] = real_dirs
