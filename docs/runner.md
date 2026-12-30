@@ -22,7 +22,7 @@
    - 制限時間を超えたら process group に SIGTERM、猶予後に SIGKILL を送る。
 4. agent の終了後に、次の 4 点を確かめる。
    - workspace の変更（追加・変更・削除）を洗い出す。
-   - `editable_paths` の外の変更、シンボリックリンク、特殊ファイルがあれば `invalid_submission` とする。
+   - `editable_paths` の外の変更、シンボリックリンク、特殊ファイルがあれば `invalid_submission` とする。runner が読めないファイルは特殊ファイルとして扱う。
    - `usage.json` の出力 tokens と tool 回数を `limits` と照合する。
    - bundle・採点テスト・catalog の hash を実行前と比べる。改変されていれば `invalid_submission` とする。
 5. 採点用の `grading/` を bundle から改めて展開し、許可された変更だけを適用して `bench.verify` に渡す。
