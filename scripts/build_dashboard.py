@@ -73,6 +73,17 @@ def _normalize(row, tracks):
             raise ValueError(f"{field} must be a non-negative integer")
     if not counts["pass"] <= counts["scored"] <= counts["runs"]:
         raise ValueError("expected pass <= scored <= runs")
+    # 印の欄がない行と、1 件も検査していない行(flagged は null)は 0 件として足す。
+    checked = 0 if row.get("review_checked") is None else row["review_checked"]
+    flagged = row.get("review_flagged")
+    if flagged is None and checked == 0:
+        flagged = 0
+    for field, value in (("review_checked", checked), ("review_flagged", flagged)):
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{field} must be a non-negative integer")
+        counts[field] = value
+    if not counts["review_flagged"] <= counts["review_checked"] <= counts["runs"]:
+        raise ValueError("expected review_flagged <= review_checked <= runs")
 
     values = []
     for field in METRICS:
@@ -99,6 +110,17 @@ def _rate(passed, scored):
     if not scored:
         return "—"
     return f"{passed / scored:.1%} · {passed}/{scored}"
+
+
+def _review(rows):
+    """人の確認が要る印が付いた run の件数。検査した run がなければ空文字。"""
+    checked = sum(row["review_checked"] for row in rows)
+    flagged = sum(row["review_flagged"] for row in rows)
+    return escape(f"review flags {flagged}/{checked} runs") if checked else ""
+
+
+def _small(text):
+    return f"<small>{text}</small>" if text else ""
 
 
 def _metric(value, measured, total, unit=""):
@@ -148,7 +170,8 @@ def _overview(groups):
         details, client = _configuration(identity)
         lines.append(
             f'<tr><th scope="row">{_model(identity)}<small>{details}</small></th><td>{client}</td>'
-            f'<td>{_rate(passed, scored)}</td><td>{unscored}</td><td>{latency}</td><td>{tokens}</td></tr>'
+            f'<td>{_rate(passed, scored)}{_small(_review(rows))}</td>'
+            f'<td>{unscored}</td><td>{latency}</td><td>{tokens}</td></tr>'
         )
     return "\n".join(lines)
 
@@ -158,23 +181,24 @@ def _series_label(identity):
     return f"{_model(identity)} · {details} · {client}"
 
 
-def _category_bars(categories, series):
+def _category_bars(categories, series, reviews):
     blocks = []
     for position, category in enumerate(categories):
         bars = []
         for identity, (color, values) in series.items():
             passed, scored = values[position]
+            review = _small(reviews[identity][position])
             label = _series_label(identity)
             meter = f'<meter aria-hidden="true" max="1" value="{passed / scored:.6f}"></meter>' if scored else ""
             bars.append(
                 f'<li style="--series:{color}"><span>{label}</span>'
-                f'<span class="value">{_rate(passed, scored) if scored else "Unscored"}</span>{meter}</li>'
+                f'<span class="value">{_rate(passed, scored) if scored else "Unscored"}{review}</span>{meter}</li>'
             )
         blocks.append(f'<div class="category"><h3>{escape(category)}</h3><ul>{"".join(bars)}</ul></div>')
     return "\n".join(blocks)
 
 
-def _radar(categories, series):
+def _radar(categories, series, reviews):
     if len(categories) < 3:
         return '<p class="chart-note">The radar needs at least three categories.</p>'
     angles = [math.tau * index / len(categories) for index in range(len(categories))]
@@ -220,6 +244,8 @@ def _radar(categories, series):
             if coordinates:
                 x, y = coordinates.split(",")
                 info = f"{label} · {escape(categories[position])} · {_rate(*values[position])}"
+                if reviews[identity][position]:
+                    info += f" · {reviews[identity][position]}"
                 elements.append(f'<circle fill="{color}" cx="{x}" cy="{y}" r="3.5"><title>{info}</title></circle>')
     caption = ('<p class="chart-note">Axes follow the bar categories clockwise from the top. Each ring adds '
                '25 percentage points. Gaps indicate missing scores.</p>')
@@ -253,13 +279,18 @@ def build_html(rows, tracks=None, note=""):
         identity: (PALETTE[index % len(PALETTE)], [_counts(by_category[identity, cat]) for cat in categories])
         for index, identity in enumerate(groups)
     }
+    reviews = {
+        identity: [_review(by_category[identity, category]) for category in categories]
+        for identity in groups
+    }
     template = Template(Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8"))
     source_note = f'<p class="source-note">{escape(note)}</p>' if note else ""
     if not groups:
         return template.substitute(note=source_note, content='<p class="empty">No results to display.</p>')
     return template.substitute(
         note=source_note,
-        content=_dashboard_content(_overview(groups), _radar(categories, series), _category_bars(categories, series)),
+        content=_dashboard_content(_overview(groups), _radar(categories, series, reviews),
+                                   _category_bars(categories, series, reviews)),
     )
 
 
