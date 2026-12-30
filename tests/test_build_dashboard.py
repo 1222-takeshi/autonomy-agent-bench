@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -143,16 +144,27 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("ALG-001 · 66.7% · 2/3 · review flags 2/4 runs</title></circle>", html)
         self.assertIn("FEAT-001 · 66.7% · 2/3</title></circle>", html)
 
-    def test_review_flags_stay_with_their_own_configuration(self):
-        html = build_html([
-            row(review_flagged=1, review_checked=1),
-            row(client_version="2.0", review_flagged=0, review_checked=1),
-        ])
-        for counts in ("1/1", "0/1"):
-            review = f"<small>review flags {counts} runs</small>"
-            with self.subTest(counts=counts):
-                self.assertEqual(html.count(f"66.7% · 2/3{review}</td>"), 1)
-                self.assertEqual(html.count(f"66.7% · 2/3{review}</span>"), 1)
+    def test_review_flags_stay_with_their_configuration_and_category(self):
+        counts = {
+            ("1.0", "A"): (1, 1), ("1.0", "B"): (0, 2), ("1.0", "C"): (0, 3),
+            ("2.0", "A"): (0, 1), ("2.0", "B"): (2, 2), ("2.0", "C"): (1, 3),
+        }
+        rows = [row(case, client_version=version, review_flagged=flagged, review_checked=checked)
+                for (version, case), (flagged, checked) in counts.items()]
+        rows[-1].update({"scored": 0, "pass": 0})  # 未採点でも印は残す。
+        html = build_html(rows)
+        expected = {key: f"{flagged}/{checked}" for key, (flagged, checked) in counts.items()}
+        self.assertEqual(re.findall(r"<small>review flags (\S+) runs</small></td>", html), ["1/6", "3/6"])
+        bars = {
+            (version, case): found
+            for case, block in re.findall(r"<h3>(\w)</h3><ul>(.*?)</ul>", html)
+            for version, found in re.findall(
+                r'example-client ([\d.]+)</span><span class="value">[^<]*<small>review flags (\S+) runs', block)
+        }
+        self.assertEqual(bars, expected)
+        points = re.findall(r"example-client ([\d.]+) · (\w) · [^<]*review flags (\S+) runs</title></circle>", html)
+        del expected["2.0", "C"]  # 未採点の点はレーダーに描かない。
+        self.assertEqual({(version, case): found for version, case, found in points}, expected)
 
     def test_rows_without_review_checks_leave_the_page_unchanged(self):
         expected = build_html([row()])
