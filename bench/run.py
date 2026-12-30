@@ -483,8 +483,9 @@ def _integrity_reason(bundle_changed, grader_tests_changed, catalog_changed):
 def _prepare_workspace(ctx, run_dir, top):
     """Extract the bundle into a fresh workspace, or flag an unusable bundle.
 
-    Returns the workspace directory on success. If the bundle is unsafe or has
-    no ``TASK.md``, the run directory is removed and ``None`` is returned.
+    Returns the workspace directory on success. If the bundle is unsafe, has
+    no ``TASK.md`` or is deeper than ``workspace.MAX_DIR_DEPTH``, the run
+    directory is removed and ``None`` is returned.
     """
     workspace_dir = run_dir / "workspace"
     workspace_dir.mkdir()
@@ -497,6 +498,11 @@ def _prepare_workspace(ctx, run_dir, top):
     if not (workspace_dir / "TASK.md").is_file():
         shutil.rmtree(run_dir, ignore_errors=True)
         sys.stderr.write("bundle has no TASK.md\n")
+        return None
+    # A freshly extracted bundle is all regular files, so "special" means too deep.
+    if "special" in workspace.snapshot(workspace_dir).values():
+        shutil.rmtree(run_dir, ignore_errors=True)
+        sys.stderr.write("bundle is deeper than %d directory levels\n" % workspace.MAX_DIR_DEPTH)
         return None
     return workspace_dir
 

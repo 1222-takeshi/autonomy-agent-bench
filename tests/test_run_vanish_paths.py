@@ -6,7 +6,7 @@ import unittest
 
 import bench.report as report
 import bench.workspace as workspace
-from test_run import RunnerCase
+from test_run import RunnerCase, make_tar
 
 AGENT = r'''
 import os, sys
@@ -164,6 +164,16 @@ class DepthLimitTests(RunnerCase):
         self.assertEqual(list(workspace.snapshot(root)), ["d/" * limit + "in"])
         (deepest / "over").mkdir()
         self.assertEqual(workspace.snapshot(root)["d/" * limit + "over"], "special")
+
+    def test_bundle_deeper_than_the_limit_is_refused(self):
+        # Without this, deleting the unentered directory makes the runner read it as a file.
+        deep = "src/pkg/src/" + "d/" * workspace.MAX_DIR_DEPTH
+        make_tar(self.bundle, {"TASK.md": "fix bug\n", deep + "b.cpp": "int b() { return 0; }\n"})
+        self.write_catalog()
+        (self.scripts / "agent.py").write_text("import shutil\nshutil.rmtree('src/pkg/src')\n", encoding="utf-8")
+        self.assertEqual(self.cli("remove", run_id="remove"), 2)
+        self.assertFalse(self.run_dir.exists())
+        self.assertIn("bundle is deeper than", self.err)
 
 
 class OrdinaryCandidateTests(RunnerCase):
