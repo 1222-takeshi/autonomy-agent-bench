@@ -105,12 +105,58 @@ class DashboardTests(unittest.TestCase):
 
     def test_escapes_labels_and_discards_unrelated_fields(self):
         payload = '<img src="https://example.invalid/data" onerror="boom">'
-        html = build_html([row(category=payload, response_model=payload, argv=["private-argv"])],
+        # 印の規則名とパスは集計の件数に含まれない。行に混ざっても出力しない。
+        flags = [{"rule": "private-rule", "path": payload}]
+        html = build_html([row(category=payload, response_model=payload, argv=["private-argv"],
+                               review_flags=flags, review_flagged=1, review_checked=1)],
                           note=payload)
         self.assertIn("&lt;img", html)
-        for forbidden in ("<img", "<script", "<link", "private-argv"):
+        for forbidden in ("<img", "<script", "<link", "private-argv", "private-rule"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, html)
+
+    def test_review_flags_are_counted_next_to_the_pass_rate(self):
+        # 検査していない run(欄が null や欠落)は検査済みの分母に入れない。
+        rows = [
+            row(review_flagged=1, review_checked=3),
+            row("ALG-002", review_flagged=0, review_checked=2),
+            row("INT-001", review_flagged=None, review_checked=0),
+            row("FEAT-001"),
+        ]
+        self.assertIn("66.7% · 8/12<small>review flags 1/5 runs</small></td>", build_html(rows))
+
+    def test_checked_runs_without_flags_are_shown_as_zero(self):
+        html = build_html([row(review_flagged=0, review_checked=4)])
+        self.assertIn("review flags 0/4 runs", html)
+
+    def test_review_flags_follow_the_pass_rate_into_charts(self):
+        rows = [
+            row(review_flagged=2, review_checked=4),
+            row("INT-001", review_flagged=0, review_checked=4),
+            row("FEAT-001"),
+        ]
+        html = build_html(rows)
+        bar = '<span class="value">66.7% · 2/3<small>{}</small></span>'
+        self.assertIn(bar.format("review flags 2/4 runs"), html)
+        self.assertIn(bar.format("review flags 0/4 runs"), html)
+        self.assertIn('<span class="value">66.7% · 2/3</span>', html)
+        self.assertIn("ALG-001 · 66.7% · 2/3 · review flags 2/4 runs</title></circle>", html)
+        self.assertIn("FEAT-001 · 66.7% · 2/3</title></circle>", html)
+
+    def test_rows_without_review_checks_leave_the_page_unchanged(self):
+        expected = build_html([row()])
+        self.assertNotIn("review flag", expected)
+        for fields in ({"review_flagged": None, "review_checked": 0},
+                       {"review_flagged": None, "review_checked": None},
+                       {"review_checked": 0}):
+            with self.subTest(fields=fields):
+                self.assertEqual(build_html([row(**fields)]), expected)
+
+    def test_rejects_invalid_review_counts(self):
+        for flagged, checked in ((True, 1), (0, True), (-1, 1), (0, -1), (1.0, 1), (0, "1"),
+                                 ("<img>", 1), (2, 1), (0, 5), (1, None), (None, 3)):
+            with self.subTest(flagged=flagged, checked=checked), self.assertRaises(ValueError):
+                build_html([row(review_flagged=flagged, review_checked=checked)])
 
     def test_write_failure_preserves_previous_report(self):
         with TemporaryDirectory() as directory:
