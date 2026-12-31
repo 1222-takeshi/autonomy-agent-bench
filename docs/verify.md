@@ -51,10 +51,11 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 
 JSON は `schema_version: 1` を持ち、以下を含みます。
 
-- `scoring_version`: 採点規則の版。現在は `5`。このフィールドがない記録は版 1 で、
+- `scoring_version`: 採点規則の版。現在は `6`。このフィールドがない記録は版 1 で、
   gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
   テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
-  採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。過去の記録は書き換えず、版の異なる結果は区別して扱います。
+  採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。版 5 以前は、採点器のファイルの場所を workspace が塞いでいても
+  拒否せず、多くは `infra_error`（採点外）になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の
@@ -108,6 +109,10 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   ホスト側のコントローラーがその先へ辿るリスクがあるため、container を起動する
   前に `invalid_submission`（phase `build`）で拒否します。実行後の gtest 結果
   収集とハッシュも、シンクリンクを辿らずにスキップします。
+- `--tests` のファイルを置く場所を workspace が塞いでいる場合も、同じく container を
+  起動する前に `invalid_submission`（phase `build`）とします。`<package>/test` や途中の
+  階層がファイルの場合と、採点器のファイルと同じパスがディレクトリの場合です。
+  権限や容量などホスト側の書き込み失敗は、この扱いにしません。
 - `--tests` で渡した採点器の C++ ソースから期待する `TEST`/`TEST_F`/`TEST_P` の
   ペアを抽出し、結果にそれぞれ出現しなければ `invalid_submission`（phase `test`）
   にします。同じスイートの別の `TEST` では要件を満たしません。
