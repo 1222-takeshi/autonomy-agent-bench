@@ -136,18 +136,23 @@ def _classify_entry(full):
     return "special"
 
 
-def snapshot(root) -> dict:
+def snapshot(root, unlisted=None) -> dict:
     """Snapshot ``root`` as {posix relpath: sha256|'symlink'|'special'}.
 
     Directories named ``IGNORED_TOP`` are skipped only at the workspace root;
     ``IGNORED_ANY`` directories are skipped at any depth. Directory symlinks are
     recorded but never followed; empty directories do not appear. A directory
     more than ``MAX_DIR_DEPTH`` levels down is recorded as ``special`` and not
-    entered.
+    entered. A directory that cannot be listed contributes no entries; its
+    relpath (``.`` for ``root``) is appended to ``unlisted`` if given.
     """
     root = Path(root)
     result = {}
-    for dirpath, dirnames, filenames in os.walk(str(root), followlinks=False):
+    def note_unlisted(error):
+        if unlisted is not None:
+            unlisted.append(_rel(root, error.filename))
+
+    for dirpath, dirnames, filenames in os.walk(str(root), onerror=note_unlisted, followlinks=False):
         at_root = os.path.relpath(dirpath, str(root)) == "."
         kept = [d for d in dirnames
                 if d not in IGNORED_ANY and not (at_root and d in IGNORED_TOP)]
@@ -268,7 +273,11 @@ def _diff_lines(old_lines, new_lines, fromfile, tofile):
     return out
 
 
-def make_patch(base_root, workspace, changes) -> str:
+def _is_under(path, directories) -> bool:
+    return any(directory == "." or path.startswith(directory + "/") for directory in directories)
+
+
+def make_patch(base_root, workspace, changes, unlisted=()) -> str:
     """Deterministic unified text patch describing ``changes`` (base -> workspace).
 
     Paths are processed in sorted order; the empty change set yields "". Each
@@ -276,12 +285,14 @@ def make_patch(base_root, workspace, changes) -> str:
     ``Large file <path> not diffed``, a workspace file that cannot be read yields
     ``Unreadable file <path> not diffed``, invalid UTF-8 yields a ``Binary files``
     line, otherwise a unified diff with ``/dev/null`` on the missing side.
+
+    Each ``unlisted`` directory yields ``Unlisted directory <path> not diffed``
+    first, and a deleted path under one yields ``Unlisted file <path> not
+    diffed``: its removal is not confirmed.
     """
     added, modified, deleted = set(changes["added"]), set(changes["modified"]), set(changes["deleted"])
     paths = sorted(added | modified | deleted)
-    if not paths:
-        return ""
-    out = []
+    out = ["Unlisted directory %s not diffed\n" % directory for directory in sorted(unlisted)]
     for path in paths:
         if path in added:
             if _nonregular(workspace / path):
@@ -300,6 +311,9 @@ def make_patch(base_root, workspace, changes) -> str:
             new_lines = _lf_lines(new_bytes.decode("utf-8"))
             out.extend(_diff_lines([], new_lines, "/dev/null", "b/" + path))
         elif path in deleted:
+            if _is_under(path, unlisted):
+                out.append("Unlisted file %s not diffed\n" % path)
+                continue
             if _oversize(base_root / path):
                 out.append("Large file %s not diffed\n" % path)
                 continue
@@ -345,15 +359,16 @@ def _suspect_lines(path):
     return Counter(lines)
 
 
-def review_flags(base_root, workspace, changes) -> list:
+def review_flags(base_root, workspace, changes, unlisted=()) -> list:
     """``{"rule", "path"}`` entries for changes a person should look at.
 
     A flag is not a verdict. Text rules only count matching lines that the change
     adds or edits, and the file contents never appear in the result.
     ``ANALYSIS.md`` at the root is a report, not build input, so its text is not
-    searched.
+    searched. Each ``unlisted`` directory is flagged because ``changes`` cannot
+    tell what is in it.
     """
-    flags = []
+    flags = [{"rule": "unlisted_dir", "path": directory} for directory in sorted(unlisted)]
     for kind in ("added", "modified", "deleted"):
         for rel in changes[kind]:
             if rel.rsplit("/", 1)[-1] in RISKY_NAMES or "/include/gtest/" in rel:

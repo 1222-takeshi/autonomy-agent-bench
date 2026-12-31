@@ -625,7 +625,9 @@ def _run_and_inspect(ctx, case, agent, workspace_dir, limits, args):
             agent_result["budget_metrics_missing"] = True
     exceeded = budget_exceeded(budget_usage, limits)
     # 撤去を確認できない候補は workspace をまだ更新している可能性がある。
-    after = before if agent_result.get("sandbox_cleanup_failed") else workspace.snapshot(workspace_dir)
+    ctx["unlisted_dirs"] = []
+    after = (before if agent_result.get("sandbox_cleanup_failed")
+             else workspace.snapshot(workspace_dir, ctx["unlisted_dirs"]))
     changes = workspace.diff_snapshots(before, after)
     violations = workspace.check_editable(changes, after, case["editable_paths"])
     return (start_dt, start_mono, agent_result, usage, usage_note,
@@ -649,10 +651,11 @@ def _grade_if_allowed(ctx, args, agent_result, workspace_dir, grading, changes,
         workspace.safe_extract(ctx["bundle"], grading, ctx["case"]["id"])
         # UTF-8 でないファイル名は違反として記録する。patch はその名前を \udcff の形で書く。
         (run_dir / "changes.patch").write_text(
-            workspace.make_patch(grading, workspace_dir, changes),
+            workspace.make_patch(grading, workspace_dir, changes, ctx["unlisted_dirs"]),
             encoding="utf-8", errors="backslashreplace")
         # apply_changes の前の grading は bundle のまま。合否には使わない。
-        ctx["review_flags"] = workspace.review_flags(grading, workspace_dir, changes)
+        ctx["review_flags"] = workspace.review_flags(
+            grading, workspace_dir, changes, ctx["unlisted_dirs"])
 
     graded = False
     grade_invoked = False

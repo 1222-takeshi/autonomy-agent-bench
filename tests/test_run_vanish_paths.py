@@ -2,7 +2,9 @@
 import hashlib
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import bench.report as report
 import bench.workspace as workspace
@@ -29,6 +31,12 @@ elif mode == "unsearchable_dir":
     os.mkdir("src/pkg/src/d")
     open("src/pkg/src/d/b.cpp", "w").write("x\n")
     os.chmod("src/pkg/src/d", 0o600)
+elif mode == "locked_dir":
+    os.chmod("src/pkg/test", 0)
+elif mode == "locked_new_dir":
+    os.mkdir("src/pkg/src/d")
+    open("src/pkg/src/d/b.cpp", "w").write("x\n")
+    os.chmod("src/pkg/src/d", 0)
 elif mode in ("deep", "deep_empty"):
     os.chdir("src/pkg/src")
     for _ in range(1100):
@@ -150,8 +158,69 @@ class VanishingRunTests(RunnerCase):
 
     def test_too_long_directory_path_keeps_the_run(self):
         # The runner cannot list such a directory, so its files are not in ``changes``.
-        self.run_mode("long_dir")
+        code, record = self.run_mode("long_dir")
         self.assertEqual([run["complete"] for run in report.load_runs(self.runs)], [True])
+        self.assertEqual((code, record["status"], record["violations"], record["changes"]["added"]),
+                         (0, "pass", [], []))
+        (flag,) = record["review_flags"]
+        self.assertEqual(flag["rule"], "unlisted_dir")
+        self.assertTrue(flag["path"].startswith("src/pkg/src/nnn"))
+        self.assertTrue(flag["path"].endswith("/" + "e" * 200))
+        self.assertIn("Unlisted directory %s not diffed\n" % flag["path"],
+                      (self.run_dir / "changes.patch").read_text(encoding="utf-8"))
+
+    def locked_case(self, mode, relative):
+        self.skip_if_root()
+        locked = self.runs / "ALG-001" / mode / "workspace" / relative
+        self.addCleanup(lambda: locked.is_dir() and locked.chmod(0o755))
+        code, record = self.run_mode(mode)
+        # Recording only: the verdict and ``changes`` stay as they were.
+        self.assertEqual((code, record["status"], record["graded"], record["violations"]),
+                         (0, "pass", True, []))
+        self.assertIn({"rule": "unlisted_dir", "path": relative}, record["review_flags"])
+        patch = (self.run_dir / "changes.patch").read_text(encoding="utf-8")
+        self.assertIn("Unlisted directory %s not diffed\n" % relative, patch)
+        return record, patch
+
+    def test_unlistable_directory_is_not_shown_as_a_deletion(self):
+        record, patch = self.locked_case("locked_dir", "src/pkg/test")
+        self.assertEqual(record["changes"]["deleted"], ["src/pkg/test/test_a.cpp"])
+        self.assertIn("Unlisted file src/pkg/test/test_a.cpp not diffed\n", patch)
+        self.assertNotIn("--- a/src/pkg/test/test_a.cpp", patch)
+        self.assertFalse((self.run_dir / "grading" / "src/pkg/test/test_a.cpp").exists())
+
+    def test_unlistable_new_directory_is_recorded(self):
+        record, _patch = self.locked_case("locked_new_dir", "src/pkg/src/d")
+        self.assertEqual(record["changes"]["added"], [])
+
+
+class UnlistedDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base, self.work = Path(temporary.name) / "base", Path(temporary.name) / "work"
+        for root in (self.base, self.work):
+            (root / "src").mkdir(parents=True)
+            (root / "src" / "a").write_bytes(b"one\n")
+
+    @unittest.skipUnless(sys.platform == "linux", "needs POSIX permissions")
+    def test_unlistable_root_marks_every_deletion(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores file permissions")
+        before = workspace.snapshot(self.base)
+        self.addCleanup(self.work.chmod, 0o755)
+        self.work.chmod(0)
+        unlisted = []
+        changes = workspace.diff_snapshots(before, workspace.snapshot(self.work, unlisted))
+        self.assertEqual((unlisted, changes["deleted"]), (["."], ["src/a"]))
+        self.assertEqual(workspace.make_patch(self.base, self.work, changes, unlisted),
+                         "Unlisted directory . not diffed\nUnlisted file src/a not diffed\n")
+
+    def test_deletion_outside_an_unlisted_directory_keeps_its_diff(self):
+        # ``src/a`` only shares a name prefix with the unlisted ``src/a-dir`` and ``s``.
+        (self.work / "src" / "a").unlink()
+        changes = workspace.diff_snapshots(workspace.snapshot(self.base), workspace.snapshot(self.work))
+        self.assertIn("--- a/src/a\n", workspace.make_patch(self.base, self.work, changes, ["s", "src/a-dir"]))
 
 
 class DepthLimitTests(RunnerCase):
