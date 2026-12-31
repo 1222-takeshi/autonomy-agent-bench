@@ -108,6 +108,10 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   ホスト側のコントローラーがその先へ辿るリスクがあるため、container を起動する
   前に `invalid_submission`（phase `build`）で拒否します。実行後の gtest 結果
   収集とハッシュも、シンクリンクを辿らずにスキップします。
+- `--tests` のファイルを置く場所を workspace が塞いでいる場合も、同じく container を
+  起動する前に `invalid_submission`（phase `build`）とします。`<package>/test` や途中の
+  階層がファイルの場合と、採点器のファイルと同じパスがディレクトリの場合です。
+  権限や容量などホスト側の書き込み失敗は、この扱いにしません。
 - `--tests` で渡した採点器の C++ ソースから期待する `TEST`/`TEST_F`/`TEST_P` の
   ペアを抽出し、結果にそれぞれ出現しなければ `invalid_submission`（phase `test`）
   にします。同じスイートの別の `TEST` では要件を満たしません。

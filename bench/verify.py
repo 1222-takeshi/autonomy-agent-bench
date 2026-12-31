@@ -169,11 +169,30 @@ def find_package_dirs(src_root, package):
     return sorted(found)
 
 
+def _blocked_grader_path(path, root):
+    return InvalidSubmissionError(
+        "grader test path is blocked in the workspace: " + path.relative_to(root).as_posix())
+
+
+def _require_directory_path(root, package_dir, directory):
+    """Reject a file where ``directory``, or a level above it in the package, must go.
+
+    This looks at what the submission left rather than catching errors from
+    ``mkdir``, so a host fault (permissions, full disk) stays an infra error.
+    """
+    path = package_dir
+    for part in directory.relative_to(package_dir).parts:
+        path = path / part
+        if path.exists() and not path.is_dir():
+            raise _blocked_grader_path(path, root)
+
+
 def prepare_workspace(workspace, package, tests):
     """Copy a colcon workspace into a temp dir and drop in grader test files.
 
     The input directory is never modified. Grader files land in
-    src/<package>/test of the copy. Raises InfraError on bad input.
+    src/<package>/test of the copy. Raises InfraError on bad input, and
+    InvalidSubmissionError when the workspace blocks a grader file's path.
     """
     workspace = Path(workspace)
     if not workspace.is_dir():
@@ -204,6 +223,7 @@ def prepare_workspace(workspace, package, tests):
             )
         package_dir = candidates[0]
         test_dir = package_dir / "test"
+        _require_directory_path(target, package_dir, test_dir)
         test_dir.mkdir(parents=True, exist_ok=True)
         test_dir_real = os.path.realpath(str(test_dir))
         for entry in sorted(tests.rglob("*"), key=str):
@@ -216,6 +236,9 @@ def prepare_workspace(workspace, package, tests):
             resolved = os.path.realpath(str(destination))
             if resolved != test_dir_real and not resolved.startswith(test_dir_real + os.sep):
                 raise UsageError("--tests entry escapes the test dir: " + str(entry))
+            _require_directory_path(target, package_dir, destination.parent)
+            if destination.is_dir():   # copy2 would put the grader file inside it
+                raise _blocked_grader_path(destination, target)
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(entry, destination, follow_symlinks=False)
             if entry.suffix == ".xml":
