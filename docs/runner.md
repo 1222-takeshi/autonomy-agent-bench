@@ -116,7 +116,7 @@ python3 -m bench.report --runs-dir <runs> [--case ID ...] [--agent NAME ...] [--
 
 - 表にはクライアントの専用列と、要求モデルと実応答モデルの列、回数、状態ごとの件数、合格率、所要時間・出力・入力・キャッシュ読取 tokens・tool 回数の中央値を出す。実応答モデルが未記録の試行は、Markdown では実応答モデルを `-`、JSON では `response_model` を `null` とする行に集計する。
 - 実行条件は `image`・`bundle_sha256`・`grader_tests_sha256`・`package`・`limits`（`run.json`）と `scoring_version`（`run.json` が指す `verify.json`。欄のない `verify.json` は 1）で、違う run は同じ合格率にまとめない。JSON は各行にこの 6 項目を出し、未記録は `null`、`verify.json` が読めないか `run.json` と一致しない run の `scoring_version` は `"unknown"` とする。
-  - 採点記録がない run（違反・予算超過・インフラエラーなど）は、他の条件が同じ run から読めた版が 1 つだけならその行に入れる。版が複数あるときは推定せず、`scoring_version` が `null` の行に分ける。
+  - 採点記録がない run（違反・予算超過・インフラエラーなど）は、他の条件が同じ採点対象の run（どれにも版がなければ対象外の run）から読めた版が 1 つだけならその行に入れる。版が複数あるときは推定せず、`scoring_version` が `null` の行に分ける。この行の失敗はどの版の合格率にも入らないので、版の行と合わせて読む。
   - 同じケースの行の間で条件が違うとき、または版が読めない行があるときだけ、Markdown の末尾に `conditions` 列を足して該当項目を示す。どちらもなければ表は変わらない。
   - 要求モデル（`model` 列）は条件に含めない。行内で最初の完了した run の値を出す。
 - `review_flags` を持つ記録があると、Markdown の末尾に `review flags` 列(印の付いた run 数／検査した run 数)を足す。JSON は `review_flagged` と `review_checked` を出す。`review_flags` がない過去の記録は検査数に含めず、そうした記録だけなら表は変わらない。

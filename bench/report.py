@@ -246,9 +246,8 @@ def _run_conditions(record):
         value = _info_of(record, field)
         values[field] = value if isinstance(value, str) and value else None
     limits = _info_of(record, "limits")
-    if isinstance(limits, dict):
-        limits = {key: limits[key] if type(limits.get(key)) is int else None for key in LIMITS}
-        values["limits"] = limits if any(value is not None for value in limits.values()) else None
+    limits = {key: value if type(value := _info_of(limits, key)) is int else None for key in LIMITS}
+    values["limits"] = limits if any(value is not None for value in limits.values()) else None
     return values
 
 
@@ -256,10 +255,14 @@ def _split_by_scoring_version(group):
     """``{scoring version: runs}`` for runs that otherwise share a row.
 
     A run without a grading record (not graded: a violation, an exceeded budget,
-    an infra error) joins the only version read from the others, so that splitting
-    never drops failures from a pass rate. With several versions it is not guessed.
+    an infra error) joins the only version read from the scored runs, or from the
+    unscored ones when no scored run has one. With several versions it is not
+    guessed, and it counts in no version's pass rate.
     """
-    found = {run.get("scoring_version") for run in group} - {None}
+    def versions(runs):
+        return {run.get("scoring_version") for run in runs} - {None}
+
+    found = versions(r for r in group if r["status"] in SCORED_STATUSES) or versions(group)
     readable = found - {"unknown"}
     if len(readable) == 1:
         fallback, = readable
@@ -306,7 +309,8 @@ def summarize(runs):
         grouped.setdefault((case_id, agent, client, version, response_model, conditions), []).append(run)
 
     split = [(key, scoring, runs_of_version) for key, group in sorted(grouped.items())
-             for scoring, runs_of_version in _split_by_scoring_version(group)]
+             for scoring, runs_of_version in
+             (_split_by_scoring_version(group) if key[1] != "?" else [(None, group)])]
     rows = []
     for (case_id, agent, client, version, response_model, conditions), scoring, group in split:
         scored = [r for r in group if r["status"] in SCORED_STATUSES]
