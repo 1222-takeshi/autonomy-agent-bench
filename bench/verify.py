@@ -28,7 +28,9 @@ SCHEMA_VERSION = 1
 # still passed gtest cases that never started; versions up to 3 kept only the first
 # of several results for one test, so a pass could hide a skip or a failure.
 # Version 4 still passed the testcases of a --gtest_list_tests listing.
-SCORING_VERSION = 5
+# Version 5 and earlier did not reject a workspace that blocked a grader file's
+# path; most such runs ended as infra_error.
+SCORING_VERSION = 6
 # Which result stands when one test is reported more than once: the higher rank.
 STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}
 

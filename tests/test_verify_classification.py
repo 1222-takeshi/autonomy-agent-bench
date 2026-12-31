@@ -311,7 +311,7 @@ class SkippedGraderTests(CollectCase):
 
     def test_record_carries_the_scoring_version(self):
         result = self.run_main([self.RAN, *self.OFF])
-        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 5))
+        self.assertEqual((result[1]["schema_version"], result[1]["scoring_version"]), (1, 6))
 
 
 class DuplicateTestcaseTests(CollectCase):
