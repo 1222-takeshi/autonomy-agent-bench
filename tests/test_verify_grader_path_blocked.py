@@ -44,11 +44,13 @@ elif mode == "grader_file_is_nested_dir":
 
 # argv[1] picks a host fault to inject; the rest is the verifier's own command line.
 VERIFY = r'''
-import errno, pathlib, subprocess, sys
+import errno, os, pathlib, subprocess, sys
 sys.path.insert(0, sys.argv.pop(1))
 import bench.verify as verify
 
 fault = sys.argv.pop(1)
+# The runner discards stderr; keep it so a test can tell why the verifier died.
+os.dup2(os.open(__file__ + ".stderr", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), 2)
 
 
 def container(argv, timeout):
@@ -156,6 +158,7 @@ class GraderPathTests(RunnerCase):
                 record = self.record()
                 self.assertEqual((code, record["status"], record["status_reason"]),
                                  (3, "infra_error", "verify_record_invalid"))
+                self.assertIn("injected", (self.scripts / "real_verify.py.stderr").read_text())
 
 
 if __name__ == "__main__":
