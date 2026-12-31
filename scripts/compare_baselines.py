@@ -2,7 +2,6 @@
 
 import argparse
 import functools
-import hashlib
 import itertools
 import json
 import math
@@ -12,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.report import SCORED_STATUSES, _client_identity, _info_of, load_runs
+from bench.report import SCORED_STATUSES, _client_identity, _info_of, load_runs, read_verify_record
 
 SCHEMA_VERSION = 1
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -74,16 +73,10 @@ def read_snapshot(path, label):
 
 def read_scoring_version(run_dir, verify):
     # run.json の要約には版がないので、ハッシュで結び付いた verify.json から読む。
-    path = run_dir / "verify.json"
     try:
-        if path.is_symlink() or not path.is_file():
-            raise ValueError
-        content = path.read_bytes()
-        if hashlib.sha256(content).hexdigest() != verify["record_sha256"]:
-            raise ValueError
         # 版の記録がない verify.json は版 1（docs/verify.md）。
-        return json.loads(content.decode("utf-8")).get("scoring_version", 1)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return read_verify_record(run_dir, verify).get("scoring_version", 1)
+    except ValueError:
         raise ValueError("a graded run's verify.json is missing or does not match run.json") from None
 
 
