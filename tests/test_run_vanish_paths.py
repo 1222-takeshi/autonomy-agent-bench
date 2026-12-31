@@ -216,6 +216,25 @@ class UnlistedDirectoryTests(unittest.TestCase):
         self.assertEqual(workspace.make_patch(self.base, self.work, changes, unlisted),
                          "Unlisted directory . not diffed\nUnlisted file src/a not diffed\n")
 
+    def test_directory_that_is_gone_is_a_real_deletion(self):
+        before = workspace.snapshot(self.base)
+        (self.work / "src" / "a").unlink()
+        (self.work / "src").rmdir()
+        for root in (self.work / "src", self.work / "src" / "a-missing"):  # ENOENT
+            unlisted = []
+            self.assertEqual((workspace.snapshot(root, unlisted), unlisted), ({}, []))
+        (self.work / "file").write_bytes(b"x")
+        unlisted = []  # ENOTDIR: the directory was replaced by a file
+        self.assertEqual((workspace.snapshot(self.work / "file", unlisted), unlisted), ({}, []))
+        self.assertEqual(workspace.diff_snapshots(before, {})["deleted"], ["src/a"])
+
+    def test_unlisted_directories_are_written_in_sorted_order(self):
+        changes = {"added": [], "modified": [], "deleted": []}
+        self.assertEqual(workspace.make_patch(self.base, self.work, changes, ["b", "a"]),
+                         "Unlisted directory a not diffed\nUnlisted directory b not diffed\n")
+        self.assertEqual([flag["path"] for flag in workspace.review_flags(self.base, self.work, changes, ["b", "a"])],
+                         ["a", "b"])
+
     def test_deletion_outside_an_unlisted_directory_keeps_its_diff(self):
         # ``src/a`` only shares a name prefix with the unlisted ``src/a-dir`` and ``s``.
         (self.work / "src" / "a").unlink()

@@ -143,13 +143,15 @@ def snapshot(root, unlisted=None) -> dict:
     ``IGNORED_ANY`` directories are skipped at any depth. Directory symlinks are
     recorded but never followed; empty directories do not appear. A directory
     more than ``MAX_DIR_DEPTH`` levels down is recorded as ``special`` and not
-    entered. A directory that cannot be listed contributes no entries; its
-    relpath (``.`` for ``root``) is appended to ``unlisted`` if given.
+    entered. A directory that cannot be listed contributes no entries; unless it
+    is gone, its relpath (``.`` for ``root``) is appended to ``unlisted`` if
+    given.
     """
     root = Path(root)
     result = {}
     def note_unlisted(error):
-        if unlisted is not None:
+        # ENOENT / ENOTDIR: the directory is gone, so "deleted" is the truth.
+        if unlisted is not None and error.errno not in (errno.ENOENT, errno.ENOTDIR):
             unlisted.append(_rel(root, error.filename))
 
     for dirpath, dirnames, filenames in os.walk(str(root), onerror=note_unlisted, followlinks=False):

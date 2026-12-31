@@ -94,7 +94,7 @@ agent 定義の例:
 - 隔離実行では、実効ランチャー引数を `agent.launcher_argv` に記録する。`agent.argv` と `agent.launcher_argv` では資格情報パスと URL 検証で拒否された `--endpoint` の値を伏せる。`agent.sandbox` にはクライアントの実測版、モデル、解決済みの agent・egress image のタグと ID（あれば registry digest）、候補と egress の実行引数、各上限、ファイルの SHA-256 を記録する。launcher・adapter・egress・Dockerfile は起動前に `sandbox/` に保存し、実行には保存版を使う。
 - 終了状況、使用量、変更、違反。隔離ランチャーが `usage.json` に書いた `cache_read_input_tokens` も `usage` に転記する。
 - 人が差分を確認する印 `review_flags`(規則名 `rule` と該当ファイル `path`。差分の本文は写さない)。合否・分母・`scoring_version` には使わない。
-  - `unlisted_dir`: 権限やパス長のため一覧できないディレクトリ(`.` は workspace 全体)。中の追加は `changes` に出ず、元からあったファイルは `changes.deleted` に入るが削除とは限らない。`changes.patch` には `Unlisted directory <path> not diffed` と `Unlisted file <path> not diffed` を書く。`changes` と合否は変えない(採点の tree では `deleted` のファイルを取り除く)。
+  - `unlisted_dir`: 残っていて一覧できないディレクトリ(権限、パス長、I/O エラーなど。`.` は workspace 全体)。中の追加は `changes` に出ず、元からあったファイルは `changes.deleted` に入り `deleted_test_file` も付き得るが、削除とは限らない。`changes.patch` には `Unlisted directory <path> not diffed` と `Unlisted file <path> not diffed` を書く。`changes` と合否は変えない(採点の tree では `deleted` のファイルを取り除く)。
   - `risky_file`: `conftest.py`、`pytest.ini`、`pyproject.toml`、`tox.ini`、`setup.cfg`、`package.xml`、`include/gtest/` 配下の追加・変更・削除。
   - `deleted_test_file`: パスに `/test` を含むファイルの削除。
   - `unreadable_change`: 追加・変更後が通常ファイルでない、2,000,000 バイト超、または読めない。
