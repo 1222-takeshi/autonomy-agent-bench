@@ -3,7 +3,9 @@
 ``bench.run`` writes one ``run.json`` manifest per case/run under
 ``<runs-dir>/<case id>/<run id>/run.json``. This module reads those manifests
 without running a model or Docker and summarises them into a Markdown (or JSON)
-table with one row per case, agent, client version and upstream response model.
+table with one row per case, agent, client version, upstream response model and
+run conditions (case inputs, limits and grading version), so that results obtained
+under different conditions never share a pass rate.
 A record that is inconsistent with its checksum, its directory or its own pass
 claim is held as incomplete, and the reason is written to stderr when its fields
 alone would have counted it.
@@ -20,6 +22,9 @@ from pathlib import Path
 
 STATUSES = ("pass", "task_fail", "invalid_submission", "infra_error")
 SCORED_STATUSES = ("pass", "task_fail", "invalid_submission")
+# Conditions recorded in run.json; the grading version lives in verify.json.
+RUN_CONDITIONS = ("image", "bundle_sha256", "grader_tests_sha256", "package", "limits")
+LIMITS = ("wall_seconds", "output_tokens", "tool_calls")
 SCHEMA_VERSION = 1
 NOTES = "infra_error / incomplete runs are listed but not scored (docs/protocol.md)."
 
@@ -86,6 +91,39 @@ def _read_record(run_dir):
     if not _checksum_matches(manifest, raw):
         return data, "run.json.sha256 does not match run.json"
     return data, None
+
+
+def read_verify_record(run_dir, verify):
+    """The ``verify.json`` whose SHA-256 ``run.json`` records in ``verify``.
+
+    Raises ValueError when it is missing, a symlink, unparseable or different.
+    """
+    path = run_dir / "verify.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != verify["record_sha256"]:
+            raise ValueError
+        data = json.loads(content.decode("utf-8"))
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise ValueError("verify.json is missing or does not match run.json") from None
+    if not isinstance(data, dict):
+        raise ValueError("verify.json is not an object")
+    return data
+
+
+def _scoring_version(run_dir, record):
+    """None for a run without a grading record, "unknown" when it cannot be read."""
+    verify = _info_of(record, "verify")
+    if verify is None:
+        return None
+    try:
+        # A verify.json without the field used version 1 (docs/verify.md).
+        version = read_verify_record(run_dir, verify).get("scoring_version", 1)
+    except ValueError:
+        return "unknown"
+    return version if type(version) is int and version > 0 else "unknown"
 
 
 def _agent_name(record):
@@ -176,6 +214,7 @@ def load_runs(runs_dir):
                 "complete": complete,
                 "record": record,
                 "note": note or "",
+                "scoring_version": _scoring_version(run_dir, record),
             })
     runs.sort(key=lambda r: (r["case_id"], r["run_id"]))
     return runs
@@ -200,8 +239,45 @@ def _client_identity(record):
     return ("", "")
 
 
+def _run_conditions(record):
+    """The ``RUN_CONDITIONS`` of a record; None for a missing or malformed value."""
+    values = {}
+    for field in RUN_CONDITIONS:
+        value = _info_of(record, field)
+        values[field] = value if isinstance(value, str) and value else None
+    limits = _info_of(record, "limits")
+    limits = {key: value if type(value := _info_of(limits, key)) is int else None for key in LIMITS}
+    values["limits"] = limits if any(value is not None for value in limits.values()) else None
+    return values
+
+
+def _split_by_scoring_version(group):
+    """``{scoring version: runs}`` for runs that otherwise share a row.
+
+    A run without a grading record (not graded: a violation, an exceeded budget,
+    an infra error) joins the only version read from the scored runs, or from the
+    unscored ones when no scored run has one. With several versions it is not
+    guessed, and it counts in no version's pass rate.
+    """
+    def versions(runs):
+        return {run.get("scoring_version") for run in runs} - {None}
+
+    found = versions(r for r in group if r["status"] in SCORED_STATUSES) or versions(group)
+    readable = found - {"unknown"}
+    if len(readable) == 1:
+        fallback, = readable
+    else:
+        fallback = "unknown" if found and not readable else None
+    split = {}
+    for run in group:
+        version = run.get("scoring_version")
+        split.setdefault(fallback if version is None else version, []).append(run)
+    # None and "unknown" do not compare with integers.
+    return sorted(split.items(), key=lambda item: json.dumps(item[0]))
+
+
 def summarize(runs):
-    """Collapse runs by case, agent, client version and upstream response model.
+    """Collapse runs by case, agent, client version, response model and conditions.
 
     ``infra_error`` and incomplete runs are counted and shown, but excluded from
     ``scored`` and from the medians. A duration that is not finite or is negative,
@@ -213,7 +289,9 @@ def summarize(runs):
     versions = {}
     for run in runs:
         client, version = _client_identity(run["record"])
-        key = (run["case_id"], run["agent"], client)
+        # agent "?" の記録は条件を読まず、従来どおりケースごとの 1 行にまとめる。
+        conditions = _run_conditions(run["record"] if run["agent"] != "?" else None)
+        key = (run["case_id"], run["agent"], client, json.dumps(conditions, sort_keys=True))
         reported.append((key, version, run))
         if version:
             versions.setdefault(key, set()).add(version)
@@ -221,16 +299,20 @@ def summarize(runs):
     grouped = {}
     for key, version, run in reported:
         known = versions.get(key, ())
-        # 事前確認で版を取得できなかった試行は、同じ構成に版が一つだけあればそこへ計上する。
-        if key[-1] and not version and run["status"] == "infra_error" and len(known) == 1:
+        # 事前確認で版を取得できなかった試行は、同じ構成・条件に版が一つだけあればそこへ計上する。
+        case_id, agent, client, conditions = key
+        if client and not version and run["status"] == "infra_error" and len(known) == 1:
             version, = known
         response_model = _info_of(run["record"], "agent", "sandbox", "response_model")
         if not isinstance(response_model, str) or not response_model.strip():
             response_model = ""
-        grouped.setdefault((*key, version, response_model), []).append(run)
+        grouped.setdefault((case_id, agent, client, version, response_model, conditions), []).append(run)
 
+    split = [(key, scoring, runs_of_version) for key, group in sorted(grouped.items())
+             for scoring, runs_of_version in
+             (_split_by_scoring_version(group) if key[1] != "?" else [(None, group)])]
     rows = []
-    for (case_id, agent, client, version, response_model), group in sorted(grouped.items()):
+    for (case_id, agent, client, version, response_model, conditions), scoring, group in split:
         scored = [r for r in group if r["status"] in SCORED_STATUSES]
 
         model = None
@@ -278,6 +360,8 @@ def summarize(runs):
             "client_version": version or None,
             "model": model,
             "response_model": response_model or None,
+            **json.loads(conditions),
+            "scoring_version": scoring,
             "runs": len(group),
             "pass": counts["pass"],
             "task_fail": counts["task_fail"],
@@ -315,16 +399,61 @@ def _rate_cell(row):
     return f"{row['pass']}/{scored} ({percent}%)"
 
 
+def _condition_text(field, value):
+    if field == "limits" and value is not None:
+        names = zip(("wall", "out", "tools"), LIMITS)
+        return ",".join(f"{name}:{'-' if value.get(key) is None else value[key]}" for name, key in names)
+    if value is None:
+        return "-" if field == "scoring_version" else "unrecorded"
+    value = str(value)
+    if field == "image":
+        value = value.removeprefix("sha256:")
+    if field in ("image", "bundle_sha256", "grader_tests_sha256"):
+        value = value[:12]
+    return value if value.isprintable() else ascii(value)
+
+
+def _condition_cells(rows):
+    """Per row, the conditions that set it apart from other rows of its case.
+
+    An unreadable grading version is named even when nothing else differs.
+    """
+    labels = ("image", "bundle", "grader", "package", "limits", "scoring")
+    fields = tuple(zip(labels, (*RUN_CONDITIONS, "scoring_version")))
+    seen = {}
+    for row in rows:
+        if row["agent"] == "?":
+            continue
+        for _, field in fields:
+            value = row.get(field)
+            # A run that was not graded has no version to differ in.
+            if field != "scoring_version" or value is not None:
+                seen.setdefault((row["case_id"], field), set()).add(json.dumps(value, sort_keys=True))
+    cells = []
+    for row in rows:
+        parts = []
+        for label, field in fields if row["agent"] != "?" else ():
+            value = row.get(field)
+            differs = len(seen.get((row["case_id"], field), ())) > 1
+            if differs or (field == "scoring_version" and value == "unknown"):
+                parts.append(f"{label}={_condition_text(field, value)}")
+        cells.append(" ".join(parts))
+    return cells
+
+
 def to_markdown(rows):
     """Render rows as a GitHub table followed by the protocol notes line."""
     # 検査した記録がなければ列を足さず、過去の記録の表は変えない。
     review = any(row.get("review_checked") for row in rows)
-    header = HEADER
+    # 条件が違う行がなければ列を足さない。
+    conditions = _condition_cells(rows)
+    titles, alignment = HEADER.splitlines()
     if review:
-        titles, alignment = HEADER.splitlines()
-        header = f"{titles} review flags |\n{alignment}---:|\n"
-    lines = [header]
-    for row in rows:
+        titles, alignment = f"{titles} review flags |", f"{alignment}---:|"
+    if any(conditions):
+        titles, alignment = f"{titles} conditions |", f"{alignment}---|"
+    lines = [f"{titles}\n{alignment}\n"]
+    for row, condition in zip(rows, conditions):
         client = " ".join(value for value in (row.get("client"), row.get("client_version")) if value)
         cells = [
             _str_cell(row["case_id"]), _str_cell(row["agent"]), _str_cell(client or None),
@@ -340,6 +469,8 @@ def to_markdown(rows):
         if review:
             checked = row.get("review_checked")
             cells.append(f"{row['review_flagged']}/{checked}" if checked else "-")
+        if any(conditions):
+            cells.append(_str_cell(condition or "-"))
         lines.append("| " + " | ".join(cells) + " |\n")
     return "".join(lines) + "\n" + NOTES + "\n"
 
