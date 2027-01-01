@@ -1,0 +1,83 @@
+{
+  "schema_version": "1",
+  "id": "resource_window_planner",
+  "proposed_v2_id": "FEAT-003",
+  "title": "時間窓と残エネルギーを満たす厳密経路",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "constrained_planning",
+  "version": "0.2.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/planner.py:run",
+  "editable_paths": [
+    "starter/planner.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "2.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "682a517fba30d0f2f781fca0b245cd57bc195812f9a4fe06e972c716e2db3d66",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "423c134a29fadcb2a53da2e210afbd7b379d4a5e4c6859c496d50de2b4a6064a",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "exact",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "af54a5c7095eb80d6901cc2a91827c8a16fe5ab41f2e0276444d5f4fd3fbf2a8",
+    "starter/test_smoke.py": "3a9ea304415bd213ebd38903dd9009dfdabc3df324c75171059967ab99eeb1b0",
+    "generator/generate.py": "1962455577906cbd81ade829d4734a7b30485d70f37cf2f5d9bf5c688a4b45d4"
+  }
+}

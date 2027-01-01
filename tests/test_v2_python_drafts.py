@@ -1,0 +1,91 @@
+"""追加Python draftの公開素材だけを検査する。"""
+import ast
+import hashlib
+import json
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+TOPICS = {
+    "trajectory_epoch": "FEAT-002",
+    "stop_release_gate": "INT-002",
+    "callback_generation": "INT-003",
+    "fixed_lag_replay": "ALG-003",
+    "resource_window_planner": "FEAT-003",
+    "swept_disc_intervals": "ALG-004",
+}
+
+
+class PythonDraftTests(unittest.TestCase):
+    def test_layout_metadata_and_readonly_hashes(self):
+        for topic, identifier in TOPICS.items():
+            with self.subTest(topic=topic):
+                case = ROOT / "cases/drafts" / topic
+                self.assertTrue((case / "README.md").is_file())
+                for directory in ("starter", "generator", "samples", "meta"):
+                    self.assertTrue((case / directory).is_dir())
+                meta = json.loads((case / "meta/meta.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["id"], topic)
+                self.assertEqual(meta["proposed_v2_id"], identifier)
+                self.assertEqual(meta["status"], "draft_prototype")
+                self.assertEqual(meta["source"]["kind"], "candidate")
+                self.assertEqual(meta["source_kind"], "candidate")
+                self.assertEqual(meta["dependencies"], [])
+                self.assertTrue(meta["editable_paths"])
+                self.assertTrue(set(meta["editable_paths"]).isdisjoint(meta["readonly_paths"]))
+                for relative in meta["editable_paths"] + meta["readonly_paths"]:
+                    self.assertFalse(PurePosixPath(relative).is_absolute())
+                    self.assertNotIn("..", PurePosixPath(relative).parts)
+                    self.assertTrue((case / relative).is_file(), relative)
+                for relative, expected in meta["file_sha256"].items():
+                    self.assertEqual(hashlib.sha256((case / relative).read_bytes()).hexdigest(), expected)
+
+    def test_public_samples_regenerate_byte_identically(self):
+        for topic in TOPICS:
+            case = ROOT / "cases/drafts" / topic
+            meta = json.loads((case / "meta/meta.json").read_text(encoding="utf-8"))
+            self.assertEqual({sample["seed"] for sample in meta["samples"]}, set(meta["public_seeds"]))
+            for sample in meta["samples"]:
+                with self.subTest(topic=topic, seed=sample["seed"]):
+                    recorded = (case / sample["path"]).read_bytes()
+                    self.assertEqual(hashlib.sha256(recorded).hexdigest(), sample["sha256"])
+                    for _ in range(2):
+                        generated = subprocess.run(
+                            [sys.executable, "-B", "generator/generate.py", "--seed", str(sample["seed"])],
+                            cwd=case, capture_output=True, timeout=10, check=True).stdout
+                        self.assertEqual(generated, recorded)
+                    data = json.loads(recorded)
+                    self.assertEqual(data["generator_version"], meta["generator"]["version"])
+                    self.assertEqual(data["seed"], sample["seed"])
+                    self.assertTrue(data["scenarios"])
+
+    def test_unsolved_starters_pass_interface_smoke(self):
+        for topic in TOPICS:
+            with self.subTest(topic=topic):
+                result = subprocess.run(
+                    [sys.executable, "-B", "starter/test_smoke.py"],
+                    cwd=ROOT / "cases/drafts" / topic,
+                    capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_public_files_do_not_embed_absolute_paths(self):
+        absolute_path = re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*|[A-Za-z]:[\\/]")
+        for topic in TOPICS:
+            for path in sorted((ROOT / "cases/drafts" / topic).rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                with self.subTest(path=path.relative_to(ROOT)):
+                    text = path.read_text(encoding="utf-8")
+                    self.assertIsNone(absolute_path.search(text))
+                    if path.suffix == ".py":
+                        for node in ast.walk(ast.parse(text)):
+                            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                                self.assertFalse(PurePosixPath(node.value).is_absolute())
+                                self.assertFalse(PureWindowsPath(node.value).is_absolute())
+
+
+if __name__ == "__main__":
+    unittest.main()

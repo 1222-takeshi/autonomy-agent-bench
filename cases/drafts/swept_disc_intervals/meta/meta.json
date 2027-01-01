@@ -1,0 +1,83 @@
+{
+  "schema_version": "1",
+  "id": "swept_disc_intervals",
+  "proposed_v2_id": "ALG-004",
+  "title": "非同期軌道の連続接触区間",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "numerical_geometry",
+  "version": "0.2.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/collision.py:run",
+  "editable_paths": [
+    "starter/collision.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "01db160ce22197685d009c2d9934e9a76600578a9247c523b8d0bbd605360b28",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "5287953338dc40b7585bf51045cd7f662a1e493f7c844853ee84f751891a90d6",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "absolute 1e-8 s interval endpoints; exact origin; merge gap <= 1e-12 s",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "af54a5c7095eb80d6901cc2a91827c8a16fe5ab41f2e0276444d5f4fd3fbf2a8",
+    "starter/test_smoke.py": "0a95ce24f9a6f0a1a20c047d1b9cda6fa46eb834d36b67aa4ef1a0c0e6926ab7",
+    "generator/generate.py": "dbce46213570fa76c86c08e9c765ed3edd94b48477df1219c55265cd31c7fbe7"
+  }
+}

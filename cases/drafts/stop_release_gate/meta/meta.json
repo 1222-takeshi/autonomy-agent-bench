@@ -1,0 +1,85 @@
+{
+  "schema_version": "1",
+  "id": "stop_release_gate",
+  "proposed_v2_id": "INT-002",
+  "title": "停止解除gateと古い経路イベント",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "integration_debug",
+  "category": "state_machine",
+  "version": "0.2.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/gate.py:run",
+  "editable_paths": [
+    "starter/gate.py",
+    "starter/events.py",
+    "starter/state.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "9a1555d20294fe61719fe90fa2a710a281bd8e1c901a011c7b2696a598d2ec68",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "a2e73972810483a9839786cba350709122af75ac0b5f827104b42b894daebb60",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "exact",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "af54a5c7095eb80d6901cc2a91827c8a16fe5ab41f2e0276444d5f4fd3fbf2a8",
+    "starter/test_smoke.py": "5787feadfce6e1c5667f511ee265113261fcd6a15d29b685a3b4ce3a3dfc289b",
+    "generator/generate.py": "3b5184664a4ed38b6e9d5ecc24167fbebf53235241182e39c3bcc0690a97f68f"
+  }
+}

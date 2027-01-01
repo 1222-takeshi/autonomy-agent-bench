@@ -1,0 +1,86 @@
+{
+  "schema_version": "1",
+  "id": "trajectory_epoch",
+  "proposed_v2_id": "FEAT-002",
+  "title": "時刻付き軌道v2の一貫した導入",
+  "status": "draft_prototype",
+  "source_kind": "candidate",
+  "source": {
+    "kind": "candidate"
+  },
+  "ready_status": "not ready; owner decision required",
+  "track": "feature_implementation",
+  "category": "planning/control",
+  "version": "0.2.0",
+  "synthetic_only": true,
+  "real_world_claim": "none",
+  "provenance": "独自の合成仕様。上流の実在バグ由来とは主張しない。",
+  "authoring_note": "AI支援によるdraft作成、2026-12。詳細識別子は非公開記録。",
+  "language": "python3",
+  "runtime": {
+    "prototype_environment": "CPython 3.10+",
+    "allowed_libraries": "Python standard library only"
+  },
+  "dependencies": [],
+  "entry_point": "starter/pipeline.py:run",
+  "editable_paths": [
+    "starter/codec.py",
+    "starter/sampling.py",
+    "starter/control.py",
+    "starter/pipeline.py"
+  ],
+  "readonly_paths": [
+    "starter/checks.py",
+    "starter/test_smoke.py",
+    "generator/generate.py"
+  ],
+  "generator": {
+    "path": "generator/generate.py",
+    "version": "1.0.0",
+    "deterministic": true,
+    "cli": "python3 -B generator/generate.py --seed N [--output PATH]",
+    "rng": "32-bit LCG; seed modulo 2**32"
+  },
+  "public_commands": {
+    "smoke_test": "python3 -B starter/test_smoke.py",
+    "smoke_test_expectation": "exit 0; import/interface shape only"
+  },
+  "public_seeds": [
+    7,
+    19
+  ],
+  "samples": [
+    {
+      "path": "samples/practice_seed_7.json",
+      "seed": 7,
+      "label": "practice",
+      "sha256": "a338c4dd61f569524f3788ef86d56d33550c5604e66b3e954ce9f31a329ca8f4",
+      "regenerate": "python3 -B generator/generate.py --seed 7 --output samples/practice_seed_7.json"
+    },
+    {
+      "path": "samples/practice_seed_19.json",
+      "seed": 19,
+      "label": "practice",
+      "sha256": "f987eaefb60068df834a5f2152f4664f6fe09c692062387ac14c3549aa8dccb5",
+      "regenerate": "python3 -B generator/generate.py --seed 19 --output samples/practice_seed_19.json"
+    }
+  ],
+  "seed_policy": {
+    "public_practice": [
+      7,
+      19
+    ],
+    "held_out": "private; same generator"
+  },
+  "tolerance_policy": "abs 1e-9; yaw circular; integer time exact",
+  "budgets": "owner decision required",
+  "pass_lines": null,
+  "limitations": [
+    "合成の縮約モデル。実ROS・実機を含まない。"
+  ],
+  "file_sha256": {
+    "starter/checks.py": "af54a5c7095eb80d6901cc2a91827c8a16fe5ab41f2e0276444d5f4fd3fbf2a8",
+    "starter/test_smoke.py": "01ead21e0a1a2124a43ee3c6b90e310764ea9e8af9afdb74371e167073ff8075",
+    "generator/generate.py": "7f5edaae4ea2331fdb21dfbebed6d04293b37e2b3d5eb1113ac1672036e0857b"
+  }
+}
