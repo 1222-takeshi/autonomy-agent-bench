@@ -211,7 +211,7 @@ class VerifyTests(unittest.TestCase):
                 self.assertTrue(placed.is_file())
                 self.assertFalse(not_placed.exists())
             finally:
-                shutil.rmtree(target, ignore_errors=True)
+                verify._remove_copy(target.parent)
 
     # ---- invalid / edge ------------------------------------------------
     def test_package_not_found_is_infra(self):
@@ -443,7 +443,7 @@ class VerifyTests(unittest.TestCase):
                 placed = target.joinpath("src", "trajectory", "test", "src", "a.cpp")
                 self.assertTrue(placed.is_file())
             finally:
-                shutil.rmtree(target, ignore_errors=True)
+                verify._remove_copy(target.parent)
 
     def test_symlink_in_tests_is_rejected(self):
         with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as td:

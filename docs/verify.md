@@ -26,6 +26,8 @@ python3 -m bench.verify \
 
 - `--image` は digest 固定の `ros:humble-ros-base` を渡す。タグだけでは起動しない設計にする。
 - `--workspace` は `src/` を含む colcon ワークスペースのルート。入力ディレクトリは変更しない。
+  複製は `TMPDIR`（未指定なら OS の既定）の `bench-ws-*` に作り、終了時に削除する。
+  verify の process がシグナル（SIGTERM / SIGKILL など）で止められた場合は残り得る。
 - `--tests` を渡すと、その中のファイルをパッケージの `src/**/<package>/test/` へ配置する。
   サブディレクトリ構成を相対パスのまま保ち（`tests/src/a.cpp` → `<package>/test/src/a.cpp`）、
   任意のファイルがシンクリンクの場合、また解決先が `<package>/test/` の外に出る場合に拒否する。

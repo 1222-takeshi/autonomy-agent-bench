@@ -6,12 +6,14 @@ suite plus grader-owned test files, and records a structured JSON result. It
 never executes a model and never proves the authenticity of its inputs.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -195,17 +197,85 @@ def _require_directory_path(root, package_dir, directory):
             raise _blocked_grader_path(path, root)
 
 
+def _unlock_dir(name, parent_fd):
+    """True for a real directory (not a symlink), after giving its owner full access."""
+    if not stat.S_ISDIR(os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode):
+        return False
+    with contextlib.suppress(OSError):
+        os.chmod(name, 0o700, dir_fd=parent_fd)
+    return True
+
+
+def _remove_copy(home):
+    """Remove ``home``, a ``bench-ws-*`` directory that ``prepare_workspace`` made.
+
+    The submission picks the depth and the directory modes of what is in there,
+    so this neither recurses nor builds long paths (``shutil.rmtree`` recurses):
+    it takes one directory directly under ``home`` at a time, moves that one's
+    subdirectories up beside it and removes it. Symlinks are unlinked, never
+    followed. What cannot be removed is reported, not raised, so the outcome of
+    the run stands.
+    """
+    if not home.name.startswith("bench-ws-"):
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.suppress(OSError):
+        top = os.open(home, flags)
+        try:
+            pending = os.listdir(top)
+            moved = 0
+            while pending:
+                name = pending.pop()
+                with contextlib.suppress(OSError):
+                    if not _unlock_dir(name, top):
+                        os.unlink(name, dir_fd=top)
+                        continue
+                    directory = os.open(name, flags, dir_fd=top)
+                    try:
+                        for child in os.listdir(directory):
+                            with contextlib.suppress(OSError):
+                                if not _unlock_dir(child, directory):
+                                    os.unlink(child, dir_fd=directory)
+                                    continue
+                                moved += 1   # home only ever held "workspace" before
+                                flat = "moved-" + str(moved)
+                                os.rename(child, flat, src_dir_fd=directory, dst_dir_fd=top)
+                                pending.append(flat)
+                    finally:
+                        os.close(directory)
+                    os.rmdir(name, dir_fd=top)
+        finally:
+            os.close(top)
+        os.rmdir(home)
+    if os.path.lexists(home):
+        print("warning: temporary copy left behind: " + str(home), file=sys.stderr)
+
+
 def prepare_workspace(workspace, package, tests):
     """Copy a colcon workspace into a temp dir and drop in grader test files.
 
     The input directory is never modified. Grader files land in
     src/<package>/test of the copy. Raises InfraError on bad input, and
     InvalidSubmissionError when the workspace blocks a grader file's path.
+
+    The copy sits alone in a fresh ``bench-ws-*`` directory. The caller removes
+    that parent; when this raises, it is already gone.
     """
     workspace = Path(workspace)
     if not workspace.is_dir():
         raise InfraError("workspace path does not exist: " + str(workspace))
-    target = Path(tempfile.mkdtemp(prefix="bench-ws-")) / "workspace"
+    home = Path(tempfile.mkdtemp(prefix="bench-ws-"))
+    try:
+        target = home / "workspace"
+        _fill_copy(workspace, target, package, tests)
+    except BaseException:
+        _remove_copy(home)
+        raise
+    return target
+
+
+def _fill_copy(workspace, target, package, tests):
+    """Copy ``workspace`` to ``target``, check it and add the grader files."""
     shutil.copytree(workspace, target, symlinks=True)
 
     # Host-side symlink safety (1a): the container cannot reach the host through
@@ -254,7 +324,6 @@ def prepare_workspace(workspace, package, tests):
                     ET.parse(str(destination))
                 except (ET.ParseError, OSError, ValueError):
                     raise InfraError("result XML could not be parsed: " + entry.name)
-    return target
 
 
 def build_command_for(package):
@@ -552,14 +621,14 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
     reported so the caller can distinguish a finished build from a stalled one.
     """
     copy = prepare_workspace(workspace, package, tests)
-    command = build_command_for(package)
-    argv = build_docker_argv(image, str(copy), command, memory, cpus)
     timed_out = False
     stdout = ""
     stderr = ""
     exit_code = None
     records = []
     try:
+        command = build_command_for(package)
+        argv = build_docker_argv(image, str(copy), command, memory, cpus)
         try:
             proc = run_in_docker(argv, timeout)
         except subprocess.TimeoutExpired as error:
@@ -572,7 +641,7 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
             stderr = proc.stderr.decode("utf-8", "replace")
             records = collect_tests(Path(copy) / "build" / package / "test_results")
     finally:
-        shutil.rmtree(copy, ignore_errors=True)
+        _remove_copy(copy.parent)
     return dict(
         exit_code=exit_code,
         stdout=stdout,
