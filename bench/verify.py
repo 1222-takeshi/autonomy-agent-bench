@@ -6,6 +6,7 @@ suite plus grader-owned test files, and records a structured JSON result. It
 never executes a model and never proves the authenticity of its inputs.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -195,17 +196,50 @@ def _require_directory_path(root, package_dir, directory):
             raise _blocked_grader_path(path, root)
 
 
+def _remove_copy(home):
+    """Remove ``home``, a directory that ``prepare_workspace`` made with mkdtemp.
+
+    The copy keeps the submission's directory modes, and a read-only directory
+    stops rmtree from emptying it. Owner access is then restored on real
+    directories only: chmod would follow a symlink out of the copy.
+    """
+    shutil.rmtree(home, ignore_errors=True)
+    if not os.path.lexists(home):
+        return
+    for dirpath, dirnames, _ in os.walk(home):
+        for name in dirnames:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, 0o700)
+    shutil.rmtree(home, ignore_errors=True)
+
+
 def prepare_workspace(workspace, package, tests):
     """Copy a colcon workspace into a temp dir and drop in grader test files.
 
     The input directory is never modified. Grader files land in
     src/<package>/test of the copy. Raises InfraError on bad input, and
     InvalidSubmissionError when the workspace blocks a grader file's path.
+
+    The copy sits alone in a fresh ``bench-ws-*`` directory. The caller removes
+    that parent; when this raises, it is already gone.
     """
     workspace = Path(workspace)
     if not workspace.is_dir():
         raise InfraError("workspace path does not exist: " + str(workspace))
-    target = Path(tempfile.mkdtemp(prefix="bench-ws-")) / "workspace"
+    home = Path(tempfile.mkdtemp(prefix="bench-ws-"))
+    try:
+        target = home / "workspace"
+        _fill_copy(workspace, target, package, tests)
+    except BaseException:
+        _remove_copy(home)
+        raise
+    return target
+
+
+def _fill_copy(workspace, target, package, tests):
+    """Copy ``workspace`` to ``target``, check it and add the grader files."""
     shutil.copytree(workspace, target, symlinks=True)
 
     # Host-side symlink safety (1a): the container cannot reach the host through
@@ -254,7 +288,6 @@ def prepare_workspace(workspace, package, tests):
                     ET.parse(str(destination))
                 except (ET.ParseError, OSError, ValueError):
                     raise InfraError("result XML could not be parsed: " + entry.name)
-    return target
 
 
 def build_command_for(package):
@@ -552,14 +585,14 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
     reported so the caller can distinguish a finished build from a stalled one.
     """
     copy = prepare_workspace(workspace, package, tests)
-    command = build_command_for(package)
-    argv = build_docker_argv(image, str(copy), command, memory, cpus)
     timed_out = False
     stdout = ""
     stderr = ""
     exit_code = None
     records = []
     try:
+        command = build_command_for(package)
+        argv = build_docker_argv(image, str(copy), command, memory, cpus)
         try:
             proc = run_in_docker(argv, timeout)
         except subprocess.TimeoutExpired as error:
@@ -572,7 +605,7 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
             stderr = proc.stderr.decode("utf-8", "replace")
             records = collect_tests(Path(copy) / "build" / package / "test_results")
     finally:
-        shutil.rmtree(copy, ignore_errors=True)
+        _remove_copy(copy.parent)
     return dict(
         exit_code=exit_code,
         stdout=stdout,
