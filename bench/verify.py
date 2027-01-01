@@ -154,7 +154,7 @@ def _read_name(package_xml):
     try:
         tree = ET.parse(str(package_xml))
         name = tree.getroot().find("name")
-    except (ET.ParseError, OSError, ValueError):
+    except (ET.ParseError, OSError, ValueError, LookupError):  # LookupError: unknown encoding
         return None
     if name is None or not name.text:
         return None
@@ -162,13 +162,17 @@ def _read_name(package_xml):
 
 
 def find_package_dirs(src_root, package):
-    """Return every package dir whose package.xml <name> matches, sorted."""
+    """Return every package dir whose package.xml <name> matches, sorted.
+
+    A match inside another match is dropped: colcon does not look for packages
+    inside a package, and the candidate can write there.
+    """
     src = Path(src_root) / "src"
     found = set()
     for pkg_xml in src.rglob("package.xml"):
         if _read_name(pkg_xml) == package:
             found.add(pkg_xml.parent)
-    return sorted(found)
+    return sorted(path for path in found if found.isdisjoint(path.parents))
 
 
 def _blocked_grader_path(path, root):

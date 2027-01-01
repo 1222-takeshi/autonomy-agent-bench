@@ -113,6 +113,9 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   起動する前に `invalid_submission`（phase `build`）とします。`<package>/test` や途中の
   階層がファイルの場合と、採点器のファイルと同じパスがディレクトリの場合です。
   権限や容量などホスト側の書き込み失敗は、この扱いにしません。
+- `--package` のディレクトリは、`src/` 配下の `package.xml` の `<name>` で特定します。colcon と同じく、
+  対象パッケージの内側にある同名の `package.xml` は数えません。読めない `package.xml` も数えません。
+  内側にない同名のパッケージが 2 つ以上ある場合は、ケースの不備として `infra_error` です。
 - `--tests` で渡した採点器の C++ ソースから期待する `TEST`/`TEST_F`/`TEST_P` の
   ペアを抽出し、結果にそれぞれ出現しなければ `invalid_submission`（phase `test`）
   にします。同じスイートの別の `TEST` では要件を満たしません。
