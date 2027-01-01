@@ -29,8 +29,10 @@ SCHEMA_VERSION = 1
 # of several results for one test, so a pass could hide a skip or a failure.
 # Version 4 still passed the testcases of a --gtest_list_tests listing.
 # Version 5 and earlier did not reject a workspace that blocked a grader file's
-# path; most such runs ended as infra_error.
-SCORING_VERSION = 6
+# path; most such runs ended as infra_error. Version 6 and earlier also let a
+# same-named package inside the package or under ANALYSIS.md/, or a package.xml
+# in an unusable encoding, end a run that way.
+SCORING_VERSION = 7
 # Which result stands when one test is reported more than once: the higher rank.
 STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}
 
@@ -154,7 +156,7 @@ def _read_name(package_xml):
     try:
         tree = ET.parse(str(package_xml))
         name = tree.getroot().find("name")
-    except (ET.ParseError, OSError, ValueError):
+    except (ET.ParseError, OSError, ValueError, LookupError):  # LookupError: unknown encoding
         return None
     if name is None or not name.text:
         return None
@@ -162,13 +164,17 @@ def _read_name(package_xml):
 
 
 def find_package_dirs(src_root, package):
-    """Return every package dir whose package.xml <name> matches, sorted."""
+    """Return every package dir whose package.xml <name> matches, sorted.
+
+    A match inside another match is dropped: the candidate can write there, and
+    colcon never looks inside a package, so it does not build that one.
+    """
     src = Path(src_root) / "src"
     found = set()
     for pkg_xml in src.rglob("package.xml"):
         if _read_name(pkg_xml) == package:
             found.add(pkg_xml.parent)
-    return sorted(found)
+    return sorted(path for path in found if found.isdisjoint(path.parents))
 
 
 def _blocked_grader_path(path, root):
@@ -252,12 +258,16 @@ def prepare_workspace(workspace, package, tests):
 
 
 def build_command_for(package):
-    """One bash -lc string that builds, tests and reports one package."""
+    """One bash -lc string that builds, tests and reports one package.
+
+    colcon looks under src/ only: ANALYSIS.md is editable, and a candidate that
+    turns it into a directory could otherwise add a second package there.
+    """
     select = shlex.quote(package)
     return (
         "source /opt/ros/humble/setup.bash && "
-        "colcon build --packages-select " + select + " --cmake-args -DBUILD_TESTING=ON && "
-        "colcon test --packages-select " + select + " --ctest-args -R '^test_' && "
+        "colcon build --base-paths src --packages-select " + select + " --cmake-args -DBUILD_TESTING=ON && "
+        "colcon test --base-paths src --packages-select " + select + " --ctest-args -R '^test_' && "
         "colcon test-result --all"
     )
 

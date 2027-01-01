@@ -45,17 +45,21 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 - `--memory` / `--cpus` で資源上限を設ける。
 - container 内では `source /opt/ros/humble/setup.bash` のあと `colcon build` →
   `colcon test` (`-R '^test_'`) → `colcon test-result --all` を 1 つの bash で実行する。
+  `build` と `test` は `--base-paths src` を付け、`src/` の外（ディレクトリにした `ANALYSIS.md` など）の
+  パッケージを探索しない。image の作業ディレクトリは workspace のルート（`/ws`）とする。
 - timeout を超えた走査は `docker kill <name>` で名前通りの container を殺す（エラーは無視）。
 
 ## 結果のフィールドと状態
 
 JSON は `schema_version: 1` を持ち、以下を含みます。
 
-- `scoring_version`: 採点規則の版。現在は `6`。このフィールドがない記録は版 1 で、
+- `scoring_version`: 採点規則の版。現在は `7`。このフィールドがない記録は版 1 で、
   gtest / pytest の skip・無効化の多くを合格に数えています。版 2 は gtest が開始しなかった
   テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
   採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。版 5 以前は、採点器のファイルの場所を workspace が塞いでいても
-  拒否せず、多くは `infra_error`（採点外）になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
+  拒否せず、多くは `infra_error`（採点外）になります。版 6 以前は、パッケージ内に置かれた同名の
+  `package.xml` や、扱えない encoding の `package.xml`、`ANALYSIS.md/` 配下に置かれた同名のパッケージでも
+  `infra_error` になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の
@@ -113,6 +117,9 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   起動する前に `invalid_submission`（phase `build`）とします。`<package>/test` や途中の
   階層がファイルの場合と、採点器のファイルと同じパスがディレクトリの場合です。
   権限や容量などホスト側の書き込み失敗は、この扱いにしません。
+- `--package` のディレクトリは、`src/` 配下の `package.xml` の `<name>` で特定します。colcon と同じく、
+  対象パッケージの内側にある同名の `package.xml` は数えません。読めない `package.xml` も数えません。
+  内側にない同名のパッケージが 2 つ以上ある場合は、ケースの不備として `infra_error` です。
 - `--tests` で渡した採点器の C++ ソースから期待する `TEST`/`TEST_F`/`TEST_P` の
   ペアを抽出し、結果にそれぞれ出現しなければ `invalid_submission`（phase `test`）
   にします。同じスイートの別の `TEST` では要件を満たしません。
