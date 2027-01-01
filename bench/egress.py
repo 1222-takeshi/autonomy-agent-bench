@@ -1064,8 +1064,28 @@ def _relay_responses(response, client, metrics):
             return
 
 
+def _unix_connect(path, timeout):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect(os.fspath(path))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port, path):
+        super().__init__(host, port, timeout=CONNECT_TIMEOUT)
+        self.path = path
+
+    def connect(self):
+        self.sock = _unix_connect(self.path, self.timeout)
+
+
 def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_bytes, *,
-                       reasoning_effort, budget=None):
+                       reasoning_effort, budget=None, loopback=None):
     if budget is None:
         budget = _AttemptBudget(request_limit)
 
@@ -1095,7 +1115,11 @@ def _responses_handler(model, key_file, request_limit, idle_timeout, max_head_by
         }
         if lite:
             headers[RESPONSES_LITE_HEADER] = "true"
-        upstream = http.client.HTTPSConnection("api.openai.com", 443, timeout=CONNECT_TIMEOUT)
+        if loopback is None:
+            upstream = http.client.HTTPSConnection("api.openai.com", 443, timeout=CONNECT_TIMEOUT)
+        else:
+            port, path = loopback
+            upstream = _UnixHTTPConnection("127.0.0.1", port, path)
         metrics = _ResponsesMetrics()
         _write_log("responses metrics started\n")
         streaming = False
@@ -1246,6 +1270,7 @@ def main(argv=None):
     parser.add_argument("--reasoning-effort")
     parser.add_argument("--anthropic-model")
     parser.add_argument("--chat-model")
+    parser.add_argument("--upstream-socket")
     parser.add_argument("--chat-path", default="/v1/chat/completions")
     parser.add_argument("--request-limit", type=int)
     parser.add_argument("--key-file", default=None)
@@ -1290,9 +1315,15 @@ def main(argv=None):
                     or tcp_routes or len(http_routes) + len(https_routes) != 1
                     or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/v1/chat/completions", args.chat_path)):
                 raise UsageError("Chat requires one fixed route, path and request limit")
+        if args.upstream_socket:
+            if (len(http_routes) != 1 or http_routes[0][1] != "127.0.0.1"
+                    or http_routes[0][2] == 8766 or https_routes or tcp_routes
+                    or not (args.chat_model or args.openai_model)):
+                raise UsageError("Unix upstream requires a single permitted loopback model route")
         if args.openai_model:
-            if (http_routes or tcp_routes or len(https_routes) != 1
-                    or https_routes[0][1:] != ("api.openai.com", 443)
+            cloud_route = len(https_routes) == 1 and https_routes[0][1:] == ("api.openai.com", 443)
+            if (not (args.upstream_socket or cloud_route) or tcp_routes
+                    or (http_routes and not args.upstream_socket)
                     or args.auth_style != "bearer" or args.request_limit is None
                     or args.anthropic_model or not args.reasoning_effort):
                 raise UsageError("OpenAI requires fixed reasoning effort and one HTTPS Responses route with bearer auth")
@@ -1307,15 +1338,21 @@ def main(argv=None):
     budget = _AttemptBudget(args.request_limit) if args.openai_model or args.anthropic_model or args.chat_model else None
     try:
         if args.openai_model:
+            route = http_routes[0] if args.upstream_socket else https_routes[0]
+            local = (route[2], args.upstream_socket) if args.upstream_socket else None
             handler = _responses_handler(args.openai_model, args.key_file, args.request_limit,
                                          args.idle_timeout, args.max_head_bytes,
-                                         reasoning_effort=args.reasoning_effort, budget=budget)
-            servers = [_serve(args.bind, https_routes[0], True, None, args.idle_timeout,
+                                         reasoning_effort=args.reasoning_effort, budget=budget,
+                                         loopback=local)
+            servers = [_serve(args.bind, route, True, None, args.idle_timeout,
                               args.max_head_bytes, args.max_connections, None, "bearer",
                               443, "responses", request_handler=handler)]
         elif args.anthropic_model or args.chat_model:
             route, = http_routes + https_routes
             connect = tls_connector(args.ca_file) if https_routes else socket.create_connection
+            if args.upstream_socket:
+                def connect(_upstream, timeout):
+                    return _unix_connect(args.upstream_socket, timeout)
             handler = _messages_handler(route[1:], key, args.idle_timeout, args.max_head_bytes,
                                         connect, args.auth_style, 443 if https_routes else None, budget,
                                         model=args.chat_model or args.anthropic_model,

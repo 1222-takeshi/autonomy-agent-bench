@@ -247,7 +247,8 @@ def build_docker_argv(image, workspace, command, memory, cpus):
     mount = "type=bind,source=" + str(workspace) + ",target=/ws"
     container_name = "bench-verify-" + uuid.uuid4().hex
     return [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", "--log-driver=local",
+        *(["--pull=never"] if re.fullmatch(r"sha256:[a-f0-9]{64}", image) else []),
         "--network", "none",
         "--read-only",
         "--tmpfs", "/tmp",
@@ -531,6 +532,9 @@ def run_verification(image, workspace, package, tests, timeout, memory, cpus):
             timed_out = True
             _kill_container(argv)
             stdout = (error.output or b"").decode("utf-8", "replace")
+        except KeyboardInterrupt:
+            _kill_container(argv)
+            raise
         else:
             exit_code = proc.returncode
             stdout = proc.stdout.decode("utf-8", "replace")

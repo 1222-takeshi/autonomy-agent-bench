@@ -6,7 +6,7 @@ REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 DEFAULT_REASONING_EFFORT = "medium"
 
 
-def command(model, local_base_url, reasoning_effort):
+def command(model, local_base_url, reasoning_effort, *, binary="codex"):
     """Read the mounted prompt from stdin instead of assembling shell arguments."""
     settings = {
         "model_provider": "bench",
@@ -24,7 +24,7 @@ def command(model, local_base_url, reasoning_effort):
     }
     if reasoning_effort is not None:
         settings["model_reasoning_effort"] = reasoning_effort
-    argv = ["bash", "-c", 'mkdir -p -- "$CODEX_HOME" && exec codex "$@" < /run/task/PROMPT.md', "codex",
+    argv = ["bash", "-c", 'mkdir -p -- "$CODEX_HOME" && exec "$0" "$@" < /run/task/PROMPT.md', binary,
             "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
             "--ignore-rules", "--sandbox", "danger-full-access",
             "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins"]
