@@ -19,7 +19,10 @@
    - 同じパスの重複。
 3. agent を子プロセスとして起動する。作業ディレクトリは `workspace/` にする。
    - 環境変数は許可リスト（`PATH`、`HOME` など）、agent 定義の `env`、`BENCH_*` だけを渡す。
-   - 制限時間を超えたら process group に SIGTERM、猶予後に SIGKILL を送る。
+   - 制限時間を超えたら process group に SIGTERM、猶予後に SIGKILL を送る。猶予（`--kill-grace`）の既定は 420 秒。
+     SIGTERM から隔離ランチャーの終了までに見込む Docker コマンドのタイムアウト合計は最大 390 秒。
+     準備中は実行中の準備コマンド 120 秒と撤去 270 秒、候補起動後は候補の強制停止 30 秒、egress の停止・ログ回収 90 秒、撤去 270 秒を見込む。
+     SIGTERM を受けたランチャーは残存の再確認待ちを打ち切る。
 4. agent の終了後に、次の 4 点を確かめる。
    - workspace の変更（追加・変更・削除）を洗い出す。
    - `editable_paths` の外の変更、シンボリックリンク、特殊ファイルがあれば `invalid_submission` とする。
@@ -36,7 +39,7 @@ python3 -m bench.run --catalog cases/catalog.json --case ALG-001 \
     --bundle <bundle.tar> --package autoware_interpolation \
     --grader-tests <採点テストのディレクトリ> --agent <agent.json> \
     --runs-dir <runs> [--run-id ID] [--rerun-of ID --reason TEXT] \
-    [--verify-cmd '<JSON配列>'] [--verify-timeout 1800] [--kill-grace 10]
+    [--verify-cmd '<JSON配列>'] [--verify-timeout 1800] [--kill-grace 420]
 ```
 
 bundle・採点テスト・runs はリポジトリの外（非公開の cache）に置く。
@@ -58,6 +61,8 @@ agent 定義の例:
 | 3 | `infra_error` |
 | 2 | 使い方の誤り、前提の不成立 |
 
+上は runner の終了コード。隔離ランチャー（agent 側）の終了コード 4 は[別の約束](sandbox.md#終了コード)で、runner は候補が起動していない場合に限り `agent_environment_failed` とする。
+
 ## 判定
 
 上から順に、最初に当てはまったものを採る。
@@ -65,6 +70,7 @@ agent 定義の例:
 | 条件 | 状態 | `status_reason` |
 |---|---|---|
 | 隔離リソースの撤去を確認できない | `infra_error` | `sandbox_cleanup_failed` |
+| 隔離ランチャーが候補の起動前に終了コード 4 で終わった | `infra_error` | `agent_environment_failed` |
 | 候補を起動できない（隔離ランチャーの事前確認失敗を含む） | `infra_error` | `agent_start_failed` |
 | bundle・採点テスト・catalog の改変 | `invalid_submission` | `bundle_changed` など |
 | 編集範囲の外の変更、リンク、特殊ファイル | `invalid_submission` | `edit_outside_editable_paths` |

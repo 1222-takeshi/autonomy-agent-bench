@@ -27,6 +27,8 @@ else:
 SCHEMA_VERSION = 4
 RULES_VERSION = 1
 EGRESS_PORT = 18888
+# 候補の起動前に環境の準備が失敗した。bench.run はこれを infra_error にする。
+SETUP_FAILED_EXIT = 4
 DUMMY_KEY = "sk-bench-dummy"  # public-check: allow token
 DUMMY_OAUTH_TOKEN = "sk-ant-oat01-bench-dummy"  # public-check: allow token
 CLIENTS = ("claude-code", "codex", "opencode")
@@ -689,7 +691,7 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         nonlocal cancelled
         already_cancelled, cancelled = cancelled, True
         if proc is not None and not already_cancelled:
-            _docker(docker, ["docker", "kill", names_obj["agent"]], 30)
+            _docker(docker, ["docker", "kill", names_obj["agent"]], TEARDOWN_TIMEOUT)
 
     old_term = signal.signal(signal.SIGTERM, on_signal)
     old_int = signal.signal(signal.SIGINT, on_signal)
@@ -697,16 +699,22 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
         transcript = []
         metrics, metrics_complete, observed = [], False, 0
         try:
+            step = "network create"
             if cancelled or _docker(docker, network_create_argv(names_obj), 120):
                 raise RuntimeError("network create failed")
+            step = "network isolation check"
             if cancelled or not _network_isolated(docker, names_obj["network"]):
                 raise RuntimeError("network isolation could not be verified")
+            step = "egress start"
             if cancelled or _docker(docker, egress_command, 120):
                 raise RuntimeError("egress start failed")
+            step = "network connect"
             if cancelled or _docker(docker, ["docker", "network", "connect", "bridge", names_obj["egress"]], 120):
                 raise RuntimeError("network connect failed")
+            step = "egress ready"
             if not _egress_ready(docker, names_obj["egress"], lambda: cancelled) or cancelled:
                 raise RuntimeError("egress did not become ready")
+            step = "agent launch"
             proc = popen(agent_command, stdout=subprocess.PIPE, text=True)
             if cancelled:
                 raise RuntimeError("candidate launch cancelled")
@@ -723,8 +731,13 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                 evidence["candidate_started"] = True
                 _write_json(manifest_file, evidence)
         except Exception:
-            code = 3
-            transcript = []
+            # 例外の本文はパスを含みうるため、手順名だけを残す。
+            if proc is None:
+                code = SETUP_FAILED_EXIT
+                sys.stderr.write("sandbox setup failed: " + step + "\n")
+            else:
+                code = 3
+                sys.stderr.write("sandbox failed after agent launch\n")
         finally:
             try:
                 if proc is not None:
@@ -735,13 +748,14 @@ def run_sandbox(args, env, docker=subprocess.run, popen=subprocess.Popen, out=sy
                             or _docker(docker, ["docker", "kill", name], TEARDOWN_TIMEOUT) == 0):
                         prefix = {"codex": "responses", "opencode": "chat", "claude-code": "messages"}[client]
                         metrics, metrics_complete, observed = _egress_metrics(docker, name, prefix)
+                # runner の SIGKILL で失わないよう、撤去より先に書く。
+                response_model = _write_usage(usage_file, transcript, client, metrics,
+                                              metrics_complete=metrics_complete, observed=observed)
             finally:
                 cleanup_verified = cleanup(docker, names_obj, lambda: cancelled)
                 if manifest_file:
                     evidence["sandbox_cleanup_verified"] = cleanup_verified
                     _write_json(manifest_file, evidence)
-        response_model = _write_usage(usage_file, transcript, client, metrics,
-                                      metrics_complete=metrics_complete, observed=observed)
         if manifest_file and response_model is not None:
             evidence["response_model"] = response_model
             _write_json(manifest_file, evidence)
