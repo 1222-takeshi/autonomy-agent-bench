@@ -20,11 +20,22 @@ sys.path.insert(0, str(ROOT))
 from bench import catalog as catalog_module
 from bench import codex, opencode, report, run, sandbox, verify, workspace
 
+try:
+    # 版比較 (main の scripts/compare_baselines.py) と同じく、1 試行内で割れた応答モデルも読む。
+    from scripts.compare_baselines import response_models
+except ModuleNotFoundError:
+    # 版比較がない版では bench.report と同じく、割れた試行の応答モデルは未記録になる。
+    def response_models(_record):
+        return []
+
 DEEPSEEK_ENDPOINT = "http://127.0.0.1:8888/v1"
 BACKENDS = {"deepseek-local": "opencode", "codex-work": "codex"}
 MAX_REQUESTS = 200
 VERIFY_TIMEOUT = 1800
 USAGE_FIELDS = ("num_turns", "tool_calls", "input_tokens", "output_tokens", "cache_read_input_tokens")
+# bench.report が行を分ける項目。版にない項目は全行で None になり、違いとして現れない。
+CONDITION_FIELDS = ("client", "client_version", "response_model", "image", "bundle_sha256",
+                    "grader_tests_sha256", "package", "limits", "scoring_version")
 
 
 def loopback_origin(endpoint):
@@ -142,9 +153,17 @@ def read_result(manifest, trial, expected):
                                    or any(type(counts.get(key)) is not int or counts[key] < 0
                                           for key in ("pass", "total"))):
             raise ValueError("invalid test counts")
+        # 数えてよい記録かは bench.report に合わせる。note が空でなければ未完了。
+        held = next((entry["note"] for entry in report.load_runs(manifest.parents[2])
+                     if (entry["case_id"], entry["run_id"]) == (trial["case_id"], trial["run_id"])),
+                    "run not found by bench.report")
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         trial["state"] = "incomplete"
         trial["reason"] = "manifest_missing_or_invalid"
+        return
+    if held:
+        trial["state"] = "incomplete"
+        trial["reason"] = held
         return
     sandbox_record = sandbox_record or {}
     trial.update({
@@ -196,29 +215,56 @@ def run_trial(out, trial, settings, values, case, catalog, catalog_sha256, dummy
     return cancelled
 
 
-def summarize(trials):
+def summarize(trials, runs):
+    """Count outcomes per case and backend; ``runs`` is ``report.load_runs`` of the batch."""
+    by_run = {(entry["case_id"], entry["run_id"]): entry for entry in runs}
     groups = {}
     for trial in trials:
-        key = (trial["case_id"], trial["backend"])
-        groups.setdefault(key, Counter())[trial["state"]] += 1
-    return [
-        {"case_id": case_id, "backend": backend, "scheduled": sum(counts.values()),
-         "passed": counts["pass"], "scored": sum(counts[state] for state in report.SCORED_STATUSES),
-         "outcomes": dict(counts)}
-        for (case_id, backend), counts in groups.items()
-    ]
+        groups.setdefault((trial["case_id"], trial["backend"]), []).append(trial)
+    rows = []
+    for (case_id, backend), group in groups.items():
+        counts = Counter(trial["state"] for trial in group)
+        row = {"case_id": case_id, "backend": backend, "scheduled": len(group),
+               "passed": counts["pass"], "scored": sum(counts[state] for state in report.SCORED_STATUSES),
+               "outcomes": dict(counts)}
+        found = [(trial, by_run[key]) for trial in group if (key := (case_id, trial["run_id"])) in by_run]
+        scored = [entry for trial, entry in found if trial["state"] in report.SCORED_STATUSES]
+        # bench.report で 1 行にならない試行は、合格数を合算しない。
+        split = report.summarize(scored)
+        mixed = [field for field in CONDITION_FIELDS
+                 if len({json.dumps(part.get(field), sort_keys=True) for part in split}) > 1]
+        models = {model for entry in scored for model in response_models(entry["record"])}
+        if len(models) > 1 and "response_model" not in mixed:
+            mixed.append("response_model")
+        if len(split) > 1 or mixed:
+            row.update(passed=None, mixed_conditions=mixed)
+        # review_flags の数え方も bench.report に合わせる(未完了の記録の印も数える)。
+        parts = report.summarize([entry for _, entry in found])
+        checked = sum(part.get("review_checked", 0) for part in parts)
+        if checked:
+            row.update(review_flagged=sum(part.get("review_flagged") or 0 for part in parts),
+                       review_checked=checked)
+        rows.append(row)
+    return rows
 
 
 def markdown(data):
+    review = any("review_checked" in row for row in data["summary"])
     lines = [
         "# ベンチマーク比較", "",
         f"モード `{data['mode']}` · カタログ SHA-256 `{data['catalog_sha256']}`", "",
-        "| ケース | 構成 | 合格 / 判定済み | 判定済み / 予定 |",
-        "|---|---|---:|---:|",
+        "| ケース | 構成 | 合格 / 判定済み | 判定済み / 予定 |" + (" 要確認 / 検査済み |" if review else ""),
+        "|---|---|---:|---:|" + ("---:|" if review else ""),
     ]
     for row in data["summary"]:
         passed = f"{row['passed']} / {row['scored']}" if row["scored"] else "—"
-        lines.append(f"| {row['case_id']} | {row['backend']} | {passed} | {row['scored']} / {row['scheduled']} |")
+        if "mixed_conditions" in row:
+            passed = "条件混在: " + ", ".join(row["mixed_conditions"])
+        line = f"| {row['case_id']} | {row['backend']} | {passed} | {row['scored']} / {row['scheduled']} |"
+        if review:
+            checked = row.get("review_checked")
+            line += f" {row['review_flagged']} / {checked} |" if checked else " — |"
+        lines.append(line)
     lines.extend([
         "", "## 試行別の記録", "",
         "| ケース | 構成 | クライアント | 要求モデル | 実応答モデル | 試行 | 結果 | 判定済み | テスト合格/総数 | 秒 | ターン | ツール | 入力 tokens | 出力 tokens | キャッシュ読取 tokens | 記録 |",
@@ -317,7 +363,7 @@ def main(argv=None):
                                           catalog_snapshot, catalog_sha256, dummy_key, env)
                     if cancelled:
                         break
-            data["summary"] = summarize(trials)
+            data["summary"] = summarize(trials, report.load_runs(out / "raw"))
             write_json(out / "comparison.json", data)
             with (out / "comparison.md").open("x", encoding="utf-8") as handle:
                 handle.write(markdown(data))
