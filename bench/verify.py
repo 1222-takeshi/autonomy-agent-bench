@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -196,23 +197,58 @@ def _require_directory_path(root, package_dir, directory):
             raise _blocked_grader_path(path, root)
 
 
-def _remove_copy(home):
-    """Remove ``home``, a directory that ``prepare_workspace`` made with mkdtemp.
+def _unlock_dir(name, parent_fd):
+    """True for a real directory (not a symlink), after giving its owner full access."""
+    if not stat.S_ISDIR(os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode):
+        return False
+    with contextlib.suppress(OSError):
+        os.chmod(name, 0o700, dir_fd=parent_fd)
+    return True
 
-    The copy keeps the submission's directory modes, and a read-only directory
-    stops rmtree from emptying it. Owner access is then restored on real
-    directories only: chmod would follow a symlink out of the copy.
+
+def _remove_copy(home):
+    """Remove ``home``, a ``bench-ws-*`` directory that ``prepare_workspace`` made.
+
+    The submission picks the depth and the directory modes of what is in there,
+    so this neither recurses nor builds long paths (``shutil.rmtree`` recurses):
+    it takes one directory directly under ``home`` at a time, moves that one's
+    subdirectories up beside it and removes it. Symlinks are unlinked, never
+    followed. What cannot be removed is reported, not raised, so the outcome of
+    the run stands.
     """
-    shutil.rmtree(home, ignore_errors=True)
-    if not os.path.lexists(home):
+    if not home.name.startswith("bench-ws-"):
         return
-    for dirpath, dirnames, _ in os.walk(home):
-        for name in dirnames:
-            path = os.path.join(dirpath, name)
-            if not os.path.islink(path):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.suppress(OSError):
+        top = os.open(home, flags)
+        try:
+            pending = os.listdir(top)
+            moved = 0
+            while pending:
+                name = pending.pop()
                 with contextlib.suppress(OSError):
-                    os.chmod(path, 0o700)
-    shutil.rmtree(home, ignore_errors=True)
+                    if not _unlock_dir(name, top):
+                        os.unlink(name, dir_fd=top)
+                        continue
+                    directory = os.open(name, flags, dir_fd=top)
+                    try:
+                        for child in os.listdir(directory):
+                            with contextlib.suppress(OSError):
+                                if not _unlock_dir(child, directory):
+                                    os.unlink(child, dir_fd=directory)
+                                    continue
+                                moved += 1   # home only ever held "workspace" before
+                                flat = "moved-" + str(moved)
+                                os.rename(child, flat, src_dir_fd=directory, dst_dir_fd=top)
+                                pending.append(flat)
+                    finally:
+                        os.close(directory)
+                    os.rmdir(name, dir_fd=top)
+        finally:
+            os.close(top)
+        os.rmdir(home)
+    if os.path.lexists(home):
+        print("warning: temporary copy left behind: " + str(home), file=sys.stderr)
 
 
 def prepare_workspace(workspace, package, tests):

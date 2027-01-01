@@ -46,7 +46,8 @@ class TempCopyCleanupTest(unittest.TestCase):
     def verify(self, docker=DONE, tests=None):
         """Run the CLI entry point and return (exit code, recorded status)."""
         out = self.base / "verify.json"
-        effect = {"side_effect": docker} if isinstance(docker, BaseException) else {"return_value": docker}
+        raises_or_runs = isinstance(docker, BaseException) or callable(docker)
+        effect = {"side_effect": docker} if raises_or_runs else {"return_value": docker}
         with mock.patch.object(verify, "run_in_docker", **effect), \
                 mock.patch.object(verify, "_kill_container"), \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -60,6 +61,22 @@ class TempCopyCleanupTest(unittest.TestCase):
         (directory / "data").write_text("x")
         os.chmod(directory, mode)
         self.addCleanup(os.chmod, directory, 0o700)
+
+    def leaves_tree(self, names, mode):
+        """A container that nests ``names`` in the copy, through fds so any length works."""
+        def container(argv, timeout):
+            mount = next(arg for arg in argv if arg.startswith("type=bind,source="))
+            fd = os.open(mount[len("type=bind,source="):mount.rindex(",target=")], os.O_RDONLY)
+            for name in names:
+                os.mkdir(name, dir_fd=fd)
+                child = os.open(name, os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            os.close(os.open("data", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=fd))
+            os.fchmod(fd, mode)
+            os.close(fd)
+            return DONE
+        return container
 
     def test_a_finished_run_leaves_nothing(self):
         self.assertEqual(self.verify(), (1, "task_fail"))
@@ -133,6 +150,7 @@ class TempCopyCleanupTest(unittest.TestCase):
     def test_cleanup_does_not_follow_a_submitted_symlink(self):
         """Removing a locked copy restores owner access, but only inside the copy."""
         outside = self.base / "outside"
+        self.lock(outside / "sub")
         self.lock(outside)
         # Inside a read-only directory the link survives the first removal pass.
         (self.ws / "src/pkg/locked").mkdir()
@@ -141,7 +159,31 @@ class TempCopyCleanupTest(unittest.TestCase):
         self.assertEqual(self.verify(), (1, "invalid_submission"))
         self.assertEqual(self.left(), [])
         self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE((outside / "sub").stat().st_mode), 0o500)
         self.assertEqual((outside / "data").read_text(), "x")
+
+    def test_a_locked_directory_past_the_path_limit_does_not_keep_the_copy(self):
+        self.assertEqual(self.verify(self.leaves_tree(["n" * 200] * 25, 0o500)), (1, "task_fail"))
+        self.assertEqual(self.left(), [])
+
+    def test_a_tree_deeper_than_the_recursion_limit_does_not_keep_the_copy(self):
+        self.assertEqual(self.verify(self.leaves_tree(["d"] * 1100, 0o700)), (1, "task_fail"))
+        self.assertEqual(self.left(), [])
+
+    def test_only_a_bench_ws_directory_is_ever_removed(self):
+        keep = self.base / "not-ours"
+        (keep / "workspace").mkdir(parents=True)
+        verify._remove_copy(keep)
+        self.assertTrue((keep / "workspace").is_dir())
+
+    def test_a_copy_that_cannot_be_removed_is_reported_and_keeps_the_outcome(self):
+        stderr = io.StringIO()
+        with mock.patch.object(verify.os, "rmdir", side_effect=PermissionError("injected")):
+            self.assertEqual(self.verify(), (1, "task_fail"))
+            home = Path(tempfile.mkdtemp(prefix="bench-ws-"))
+            with contextlib.redirect_stderr(stderr):
+                verify._remove_copy(home)
+        self.assertIn("left behind: " + str(home), stderr.getvalue())
 
     def test_other_copies_in_tmpdir_are_left_alone(self):
         other = self.tmpdir / "bench-ws-someone-else"
