@@ -30,8 +30,8 @@ SCHEMA_VERSION = 1
 # Version 4 still passed the testcases of a --gtest_list_tests listing.
 # Version 5 and earlier did not reject a workspace that blocked a grader file's
 # path; most such runs ended as infra_error. Version 6 and earlier also let a
-# package.xml inside the package or under ANALYSIS.md/, or one in an unusable
-# encoding, end a run that way.
+# same-named package inside the package or under ANALYSIS.md/, or a package.xml
+# in an unusable encoding, end a run that way.
 SCORING_VERSION = 7
 # Which result stands when one test is reported more than once: the higher rank.
 STATUS_RANK = {"pass": 0, "skip": 1, "fail": 2}

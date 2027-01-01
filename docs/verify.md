@@ -58,7 +58,7 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
   採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。版 5 以前は、採点器のファイルの場所を workspace が塞いでいても
   拒否せず、多くは `infra_error`（採点外）になります。版 6 以前は、パッケージ内に置かれた同名の
-  `package.xml` や、扱えない encoding の `package.xml`、`ANALYSIS.md/` 配下に置かれたパッケージでも
+  `package.xml` や、扱えない encoding の `package.xml`、`ANALYSIS.md/` 配下に置かれた同名のパッケージでも
   `infra_error` になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
