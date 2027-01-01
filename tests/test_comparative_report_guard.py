@@ -27,6 +27,8 @@ def record(run_id="r1", client_version="1", response_model="m", **extra):
 REPORT_HOLDS_PASSES = hasattr(report, "_consistency_note")
 REPORT_COUNTS_FLAGS = "review_checked" in report.summarize(
     [{"case_id": "c", "agent": "a", "status": None, "complete": False, "record": None}])[0]
+# 版比較(main の scripts/compare_baselines.py)がある版だけ、試行内の割れを読める。
+HAS_BASELINE_COMPARE = (comparative.ROOT / "scripts/compare_baselines.py").is_file()
 
 
 class ComparativeReportGuardTest(unittest.TestCase):
@@ -74,6 +76,18 @@ class ComparativeReportGuardTest(unittest.TestCase):
                 self.assertIsNone(row["passed"])
                 self.assertEqual(row["mixed_conditions"], ["response_model"])
                 self.assertIn("条件混在: response_model", text)
+
+    def test_split_response_models_from_compare_are_not_pooled(self):
+        with mock.patch.object(comparative, "response_models", lambda _record: ["m", "x"]):
+            _, row, _ = self.batch(record())
+        self.assertEqual((row["passed"], row["mixed_conditions"]), (None, ["response_model"]))
+
+    @unittest.skipUnless(HAS_BASELINE_COMPARE, "版比較がまだない")
+    def test_split_within_one_trial_is_not_pooled(self):
+        responses = [{"response_model": "m"}, {"response_model": "x"}]
+        _, row, text = self.batch(record(response_model=None, usage={"egress_responses": responses}))
+        self.assertIsNone(row["passed"])
+        self.assertIn("条件混在: response_model", text)
 
     def test_unscored_trial_does_not_mix_conditions(self):
         _, row, _ = self.batch(record("r1"), record(
