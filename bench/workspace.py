@@ -6,6 +6,7 @@ inside the editable paths, and builds/applies a text patch. Helpers are plain
 functions and stay side effect free apart from the files read or written.
 """
 import difflib
+import errno
 import hashlib
 import io
 import os
@@ -19,6 +20,7 @@ from pathlib import Path
 IGNORED_TOP = frozenset({"build", "install", "log"})   # colcon outputs, ignored only at the workspace root
 IGNORED_ANY = frozenset({".git"})                       # ignored at any depth
 PATCH_MAX_BYTES = 256 * 1024                            # cap on a single file's bytes before skipping its diff
+MAX_DIR_DEPTH = 100   # deeper directories are recorded as special; recursive walks and mkdir fail near 1000
 
 # 採点は対象コードと同じプロセスで動くので、改変は防ぎ切れない。以下は人が差分を確認するための印の規則。
 REVIEW_MAX_BYTES = 2_000_000
@@ -139,7 +141,9 @@ def snapshot(root) -> dict:
 
     Directories named ``IGNORED_TOP`` are skipped only at the workspace root;
     ``IGNORED_ANY`` directories are skipped at any depth. Directory symlinks are
-    recorded but never followed; empty directories do not appear.
+    recorded but never followed; empty directories do not appear. A directory
+    more than ``MAX_DIR_DEPTH`` levels down is recorded as ``special`` and not
+    entered.
     """
     root = Path(root)
     result = {}
@@ -152,6 +156,8 @@ def snapshot(root) -> dict:
             full = os.path.join(dirpath, d)
             if os.path.islink(full):
                 result[_rel(root, full)] = "symlink"
+            elif _rel(root, full).count("/") >= MAX_DIR_DEPTH:
+                result[_rel(root, full)] = "special"
             else:
                 real_dirs.append(d)
         dirnames[:] = real_dirs
@@ -217,6 +223,19 @@ def _valid_utf8(data) -> bool:
     return True
 
 
+def _read_candidate(path):
+    """Bytes of a file the candidate left, or ``None`` if its mode or path length blocks the read.
+
+    Other errors, such as a file gone since the snapshot, still propagate.
+    """
+    try:
+        return _read_bytes(path)
+    except OSError as error:
+        if error.errno not in (errno.EACCES, errno.ENAMETOOLONG):
+            raise
+        return None
+
+
 def _nonregular(path) -> bool:
     try:
         return not stat.S_ISREG(os.lstat(str(path)).st_mode)
@@ -254,7 +273,8 @@ def make_patch(base_root, workspace, changes) -> str:
 
     Paths are processed in sorted order; the empty change set yields "". Each
     non-regular entry yields ``Non-regular file <path>``, oversized files yield
-    ``Large file <path> not diffed``, invalid UTF-8 yields a ``Binary files``
+    ``Large file <path> not diffed``, a workspace file that cannot be read yields
+    ``Unreadable file <path> not diffed``, invalid UTF-8 yields a ``Binary files``
     line, otherwise a unified diff with ``/dev/null`` on the missing side.
     """
     added, modified, deleted = set(changes["added"]), set(changes["modified"]), set(changes["deleted"])
@@ -270,10 +290,14 @@ def make_patch(base_root, workspace, changes) -> str:
             if _oversize(workspace / path):
                 out.append("Large file %s not diffed\n" % path)
                 continue
-            if not _valid_utf8(_read_bytes(workspace / path)):
+            new_bytes = _read_candidate(workspace / path)
+            if new_bytes is None:
+                out.append("Unreadable file %s not diffed\n" % path)
+                continue
+            if not _valid_utf8(new_bytes):
                 out.append("Binary files /dev/null and b/%s differ\n" % path)
                 continue
-            new_lines = _lf_lines(_read_bytes(workspace / path).decode("utf-8"))
+            new_lines = _lf_lines(new_bytes.decode("utf-8"))
             out.extend(_diff_lines([], new_lines, "/dev/null", "b/" + path))
         elif path in deleted:
             if _oversize(base_root / path):
@@ -292,7 +316,10 @@ def make_patch(base_root, workspace, changes) -> str:
             if _oversize(base_root / path) or _oversize(workspace / path):
                 out.append("Large file %s not diffed\n" % path)
                 continue
-            old_bytes, new_bytes = _read_bytes(base_root / path), _read_bytes(workspace / path)
+            old_bytes, new_bytes = _read_bytes(base_root / path), _read_candidate(workspace / path)
+            if new_bytes is None:
+                out.append("Unreadable file %s not diffed\n" % path)
+                continue
             if not _valid_utf8(old_bytes) or not _valid_utf8(new_bytes):
                 out.append("Binary files a/%s and b/%s differ\n" % (path, path))
                 continue
@@ -350,17 +377,20 @@ def apply_changes(workspace, changes, dest) -> None:
     """Apply accepted additions/modifications to ``dest`` and remove deletions.
 
     Source must be a regular file; a symlink or other non-regular entry raises
-    ``ValueError``.
+    ``ValueError``. Deletions come first, so a file and a directory can trade
+    places.
     """
+    for path in changes["deleted"]:
+        dest_path = dest / path
+        if os.path.lexists(str(dest_path)):
+            os.remove(str(dest_path))
     for path in changes["added"] + changes["modified"]:
         source = workspace / path
         if _nonregular(source):
             raise ValueError("cannot apply non-regular file: " + path)
         dest_path = dest / path
+        if dest_path.is_dir():   # its files are deleted above; only untracked leftovers remain
+            shutil.rmtree(str(dest_path))
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(str(source), str(dest_path))
         os.chmod(dest_path, 0o755 if os.lstat(str(source)).st_mode & 0o111 else 0o644)
-    for path in changes["deleted"]:
-        dest_path = dest / path
-        if os.path.lexists(str(dest_path)):
-            os.remove(str(dest_path))
