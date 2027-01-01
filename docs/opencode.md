@@ -13,6 +13,14 @@ OpenCode 2.5.1 を [既存 sandbox](sandbox.md) の agent として実行する�
 | bundle・採点 | bundle と検証記録の SHA256、control の期待結果、[採点ツール](verify.md) | SHA256 が一致する非公開 bundle、対応する採点テスト、検証記録。参照修正は再検証する管理者が別に保管する |
 | image | `runtime.image` の固定 ID と [ケース別 Dockerfile](../cases/env) | 固定 ID の採点 image と、それを土台にした OpenCode image。Dockerfile はビルド済み image の代わりにはならない |
 
+bundle の SHA256 と採点テストの有無・読み取り可否は、Docker を使わずに確認できる。
+
+```sh
+python3 -m bench.host_env check-cache --catalog cases/catalog.json --cache-dir ../private-cache
+```
+
+キャッシュの配置と終了値は [ポータブルホスト手順](portable-host.md) を参照。このコマンドは採点テストの内容の正しさと image の有無を確認しない。不足がある場合は上の表の保管物から復元する。
+
 管理者の保管物から正式版を取得し、bundle の SHA256、採点テストの識別情報、採点 image の ID を実行前に照合する。タスク入力・採点を再構成して変更する場合は新しい版として検証する。bundle、隠しテスト、参照修正は非公開のまま管理する。
 
 `cases/env/agent-opencode/Dockerfile` を使い、照合済みの採点 image を `BASE_IMAGE` に指定する。例の `grader:case` は固定 ID に対応するローカルタグ。egress にも同じ採点 image を使える。
@@ -67,7 +75,7 @@ NDJSON の `step_finish.part.tokens.input/output` は transcript の解析対象
 
 統制した比較では同じ catalog・ケース別試行数・bundle・採点テスト・package・採点 image を使う。候補 image ID、CPU・メモリ、隔離境界、実効ツール権限と実行条件を全構成で揃え、壁時計・出力 tokens・ツール回数・上流試行数の上限と計数単位を一致させる。ツール回数はモデルが発行した呼び出し1回で、shell 内の各操作を別々に数えない。同じ OpenCode 版を使い、ホスト型とローカル型を切り替えても同一候補 image ID を使う。
 
-run ID は毎回新しくする。`prompt.md` と入力 hash・予算、`sandbox.json` の実測 CLI 版・image ID・limits、`sandbox/` の保存版 launcher・adapter・egress を照合する。現実装が自動保存する Dockerfile は Claude Code 用と Codex 用だけで、OpenCode 用は含まれない。OpenCode 用 Dockerfile はビルド時の内容と SHA-256 を別途非公開で保管し、元マニフェストからその保存版を特定できるようにする。この証跡が欠ける場合は再現性の制約として README と実行記録に注記し、測定済み結果は掲載できる。`info` に量子化、推論基盤と版、variant、context・出力上限、hardware、seed、cache 条件を記録する。全試行の `agent.sandbox.response_model` が同じ実応答モデルであることを確認し、要求モデルも残す。Chat 応答のモデルは全生成応答で特定・一致できなければ `null` となる。
+run ID は毎回新しくする。`prompt.md` と入力 hash・予算、`sandbox.json` の実測 CLI 版・image ID・limits、`sandbox/` の保存版 launcher・adapter・egress を照合する。`sandbox/` には実行時の checkout にある OpenCode 用 Dockerfile も保存し、SHA-256 を `files_sha256` に記録する。これは image がその内容からビルドされた証明ではないため、ビルド後に Dockerfile を変更した場合はビルド時の版を別途非公開で保管する。保存を追加する前の記録と、その保存版から再実行した記録には含まれない。この証跡が欠ける場合は再現性の制約として README と実行記録に注記し、測定済み結果は掲載できる。`info` に量子化、推論基盤と版、variant、context・出力上限、hardware、seed、cache 条件を記録する。全試行の `agent.sandbox.response_model` が同じ実応答モデルであることを確認し、要求モデルも残す。Chat 応答のモデルは全生成応答で特定・一致できなければ `null` となる。
 
 README 比較表の掲載条件は [AGENTS.md](../AGENTS.md#benchmark-invariants) に従う。承認済みモデルを8列でまとめ、必須4ケース各3試行の並列段階を各 /12、3段階合計を /36 とする。合格数／予定試行数を表示し、未採点件数は別途注記する。未計測・不足するバッチのセルは `-` とし、外挿しない。クライアント名・版、実応答モデル、UTC開始日、入力・image・資源・隔離・tool権限・採点・予算・cache条件の差と証跡不足を注記する。詳細と各試行のマニフェストSHA-256は [run-records.md](run-records.md) に残す。Dockerfile未同梱やcache未計測だけで行全体を除外しない。
 
