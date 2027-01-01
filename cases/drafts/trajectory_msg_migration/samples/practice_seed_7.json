@@ -1,0 +1,65 @@
+{
+  "epoch_ns": 1700000000123456796,
+  "frame_id": "map",
+  "generator_version": "0.1.0",
+  "points": [
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 0,
+      "velocity_mps": 0.556444,
+      "x": 0.0,
+      "y": -0.176167,
+      "yaw": -3.0
+    },
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 250000000,
+      "velocity_mps": 0.423142,
+      "x": 1.25,
+      "y": 0.150934,
+      "yaw": -2.8
+    },
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 500000000,
+      "velocity_mps": 0.921671,
+      "x": 2.5,
+      "y": 0.035882,
+      "yaw": -2.6
+    },
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 750000000,
+      "velocity_mps": 1.162641,
+      "x": 3.75,
+      "y": -0.442001,
+      "yaw": -2.4
+    },
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 1000000000,
+      "velocity_mps": -1.037198,
+      "x": 5.0,
+      "y": -0.462504,
+      "yaw": -2.2
+    },
+    {
+      "is_stop_point": false,
+      "time_from_start_ns": 1250000000,
+      "velocity_mps": 0.454212,
+      "x": 6.25,
+      "y": -0.430145,
+      "yaw": -2.0
+    },
+    {
+      "is_stop_point": true,
+      "time_from_start_ns": 1500000000,
+      "velocity_mps": 1.705649,
+      "x": 7.5,
+      "y": -0.075481,
+      "yaw": -1.8
+    }
+  ],
+  "sample_step_ns": 125000000,
+  "seed": 7
+}

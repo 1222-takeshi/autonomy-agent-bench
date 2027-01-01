@@ -261,11 +261,12 @@ class GraderExtractionTests(TempDirCase):
         (grader / "real.cpp").write_text("TEST(Real, y) {}")
         self.assertEqual(verify.extract_expected_grader_tests(grader), [("Real", "y")])
 
-    def test_unreadable_source_is_skipped(self):
+    def test_unreadable_source_is_infra_error(self):
         grader = self.sub("grader")
         (grader / "a.cpp").write_text("TEST(S, one) {}")
         with mock.patch.object(Path, "read_text", side_effect=OSError("denied")):
-            self.assertEqual(verify.extract_expected_grader_tests(grader), [])
+            with self.assertRaises(verify.InfraError):
+                verify.extract_expected_grader_tests(grader)
 
 
 class MissingGraderTestsTests(unittest.TestCase):
