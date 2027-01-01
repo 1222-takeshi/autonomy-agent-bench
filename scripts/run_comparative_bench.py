@@ -20,10 +20,10 @@ sys.path.insert(0, str(ROOT))
 from bench import catalog as catalog_module
 from bench import codex, opencode, report, run, sandbox, verify, workspace
 
-try:
-    # 版比較 (main の scripts/compare_baselines.py) と同じく、1 試行内で割れた応答モデルも読む。
+if (ROOT / "scripts/compare_baselines.py").is_file():
+    # 版比較 (main) と同じく、1 試行内で割れた応答モデルも読む。import の失敗は隠さない。
     from scripts.compare_baselines import response_models
-except ModuleNotFoundError:
+else:
     # 版比較がない版では bench.report と同じく、割れた試行の応答モデルは未記録になる。
     def response_models(_record):
         return []

@@ -31,6 +31,15 @@ REPORT_COUNTS_FLAGS = "review_checked" in report.summarize(
 HAS_BASELINE_COMPARE = (comparative.ROOT / "scripts/compare_baselines.py").is_file()
 
 
+def save(raw, data):
+    directory = raw / "ALG-001" / data["run_id"]
+    directory.mkdir(parents=True)
+    content = json.dumps(data).encode()
+    (directory / "run.json").write_bytes(content)
+    (directory / "run.json.sha256").write_text(hashlib.sha256(content).hexdigest() + "  run.json\n")
+    return directory / "run.json"
+
+
 class ComparativeReportGuardTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -40,15 +49,11 @@ class ComparativeReportGuardTest(unittest.TestCase):
     def batch(self, *records):
         trials = []
         for data in records:
-            directory = self.raw / "ALG-001" / data["run_id"]
-            directory.mkdir(parents=True)
-            content = json.dumps(data).encode()
-            (directory / "run.json").write_bytes(content)
-            (directory / "run.json.sha256").write_text(hashlib.sha256(content).hexdigest() + "  run.json\n")
+            manifest = save(self.raw, data)
             trial = {"case_id": "ALG-001", "backend": "codex-work", "run_id": data["run_id"], "attempt": 1,
                      "client": "codex", "requested_model": "m", "state": "planned",
                      "manifest": f"raw/ALG-001/{data['run_id']}/run.json"}
-            comparative.read_result(directory / "run.json", trial, EXPECTED)
+            comparative.read_result(manifest, trial, EXPECTED)
             trials.append(trial)
         row, = comparative.summarize(trials, report.load_runs(self.raw))
         text = comparative.markdown({"mode": "live", "catalog_sha256": HEX, "trials": trials, "summary": [row]})
@@ -119,6 +124,34 @@ class ComparativeReportGuardTest(unittest.TestCase):
         self.assertEqual((row["review_flagged"], row["review_checked"]), (1, 1))
         self.assertIn("| 判定済み / 予定 | 要確認 / 検査済み |\n|---|---|---:|---:|---:|\n", text)
         self.assertIn("| ALG-001 | codex-work | 1 / 1 | 1 / 1 | 1 / 1 |\n", text)
+
+    def test_main_passes_saved_records_to_summary(self):
+        # main() が保存先の記録を summarize に渡さないと、条件の違いは見えなくなる。
+        root = self.raw.parent
+        config = root / "config.json"
+        config.write_text(json.dumps(
+            {"codex-work": {"endpoint": "http://127.0.0.1:18000/v1", "model": "m"}}), encoding="utf-8")
+
+        def run_trial(out, trial, *_args):
+            if trial["backend"] == "codex-work":
+                manifest = save(out / "raw", record(trial["run_id"], client_version=str(trial["attempt"])))
+                comparative.read_result(manifest, trial, EXPECTED)
+            return False
+
+        with mock.patch.object(comparative, "case_inputs", return_value={"ALG-001": {}}), \
+                mock.patch.object(comparative, "preflight"), \
+                mock.patch.object(comparative, "run_trial", run_trial):
+            comparative.main(["--case", "ALG-001", "--trials", "2", "--config", str(config),
+                              "--out", str(root / "out")])
+        data = json.loads((root / "out/comparison.json").read_text(encoding="utf-8"))
+        row, = [row for row in data["summary"] if row["backend"] == "codex-work"]
+        self.assertEqual((row["passed"], row["mixed_conditions"]), (None, ["client_version"]))
+
+    @unittest.skipUnless(REPORT_COUNTS_FLAGS, "bench.report がまだ review_flags を集計しない")
+    def test_review_flags_of_unscored_trials_are_counted(self):
+        _, row, _ = self.batch(record("r1", review_flags=[]), record(
+            "r2", status="infra_error", graded=False, review_flags=[{"rule": "probe", "path": "a.cpp"}]))
+        self.assertEqual((row["review_flagged"], row["review_checked"]), (1, 2))
 
     @unittest.skipUnless(REPORT_HOLDS_PASSES, "bench.report がまだ pass の整合を確認しない")
     def test_inconsistent_pass_is_not_counted(self):
