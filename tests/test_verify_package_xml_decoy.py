@@ -4,7 +4,10 @@ The runner drives the real ``bench.verify``; only the container is replaced, so
 Docker is never needed.
 """
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -89,10 +92,44 @@ class PackageLookupTests(unittest.TestCase):
         pair = [self.put("pkg"), self.put("pkg_extra")]
         self.assertEqual(verify.find_package_dirs(self.ws, "pkg"), pair)
 
+    def test_same_name_at_different_depths_stays_ambiguous(self):
+        pair = [self.put("pkg"), self.put("vendor/pkg")]
+        self.assertEqual(verify.find_package_dirs(self.ws, "pkg"), pair)
+
     def test_match_inside_a_package_of_another_name_is_kept(self):
         self.put("outer", "<package><name>outer</name></package>\n")
         inner = self.put("outer/inner")
         self.assertEqual(verify.find_package_dirs(self.ws, "pkg"), [inner])
+
+
+class ColconDiscoveryTests(unittest.TestCase):
+    """ANALYSIS.md is editable, so a candidate can turn it into a directory outside src/."""
+
+    def test_build_and_test_look_for_packages_under_src_only(self):
+        command = verify.build_command_for("pkg")
+        self.assertEqual(re.findall(r"colcon (build|test) --base-paths src --", command), ["build", "test"])
+
+    @unittest.skipUnless(shutil.which("colcon"), "needs colcon on the host")
+    def test_colcon_ignores_a_package_under_analysis_md(self):
+        ws = Path(tempfile.mkdtemp(prefix="test-colcon-"))
+        self.addCleanup(shutil.rmtree, ws, True)
+        manifest = ('<package format="3"><name>pkg</name><version>0.0.0</version><description>d</description>'
+                    '<maintainer email="a@b.invalid">a</maintainer><license>Apache-2.0</license>'
+                    '<export><build_type>ament_cmake</build_type></export></package>\n')
+        paths = re.search(r"colcon build --base-paths (\S+)", verify.build_command_for("pkg"))
+        args = ["--base-paths", paths.group(1)] if paths else []
+        for name, text in (("package.xml", manifest), ("CMakeLists.txt", "project(pkg NONE)\n"),
+                           ("colcon.pkg", '{"name": "pkg", "type": "cmake"}\n')):
+            with self.subTest(file=name):
+                root = ws / name
+                for directory, filename, content in (("src/pkg", "package.xml", manifest),
+                                                     ("ANALYSIS.md", name, text)):
+                    (root / directory).mkdir(parents=True)
+                    (root / directory / filename).write_text(content, encoding="utf-8")
+                listed = subprocess.run(["colcon", "list", "--paths-only"] + args, cwd=root, check=True,
+                                        capture_output=True, text=True, timeout=60,
+                                        env=dict(os.environ, COLCON_LOG_PATH=os.devnull))
+                self.assertEqual(listed.stdout.split(), ["src/pkg"])
 
 
 if __name__ == "__main__":

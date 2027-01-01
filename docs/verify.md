@@ -45,6 +45,8 @@ container は以下で起動します。ホストの Docker ソケットやネ�
 - `--memory` / `--cpus` で資源上限を設ける。
 - container 内では `source /opt/ros/humble/setup.bash` のあと `colcon build` →
   `colcon test` (`-R '^test_'`) → `colcon test-result --all` を 1 つの bash で実行する。
+  `build` と `test` は `--base-paths src` を付け、`src/` の外（ディレクトリにした `ANALYSIS.md` など）の
+  パッケージを探索しない。image の作業ディレクトリは workspace のルート（`/ws`）とする。
 - timeout を超えた走査は `docker kill <name>` で名前通りの container を殺す（エラーは無視）。
 
 ## 結果のフィールドと状態
@@ -56,7 +58,8 @@ JSON は `schema_version: 1` を持ち、以下を含みます。
   テストを合格に数えます。版 3 以前は同じテストの結果が複数あると最初の 1 件だけを
   採ります。版 4 以前は `--gtest_list_tests` が一覧にしただけのテストを合格に数えます。版 5 以前は、採点器のファイルの場所を workspace が塞いでいても
   拒否せず、多くは `infra_error`（採点外）になります。版 6 以前は、パッケージ内に置かれた同名の
-  `package.xml` や、扱えない encoding の `package.xml` でも `infra_error` になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
+  `package.xml` や、扱えない encoding の `package.xml`、`ANALYSIS.md/` 配下に置かれたパッケージでも
+  `infra_error` になります。過去の記録は書き換えず、版の異なる結果は区別して扱います。
 - `status`: `pass` / `task_fail` / `invalid_submission` / `infra_error`
 - `phase`: 失敗を区分する `build`（コンパイル）/ `test` / `infra`
 - `tests`: 各テストの suite/name/status。同じ suite/name の結果が複数あるときは、XML の
