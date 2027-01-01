@@ -53,6 +53,14 @@ python3 scripts/compare_baselines.py before-v1.json after-v1.json --alpha 0.05
 | `1` | 有意な回帰あり（`detectable: false` の指標が残る場合を含む） |
 | `2` | 判定不能（回帰は検出されず `detectable: false` の指標がある。JSON と警告を出力する）、または入力・引数エラー（JSON は出力しない） |
 
+次の 1 つ目のコマンドには、標準ライブラリに含まれない pytest が必要です（[CI](ci.md) と同じ 9.1.0）。未導入の場合は、リポジトリのルートで venv に入れてから実行します。2 つ目の所要時間の計測は CI では実行していません。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install pytest==9.1.0
+```
+
 ```sh
 python3 -m pytest -q tests/pytest/test_compare_baselines.py
 python3 tests/pytest/benchmark_compare_baselines.py

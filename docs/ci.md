@@ -1,7 +1,14 @@
 # CI運用
 
 public repoのCIはGitHub-hosted `ubuntu-24.04`で実行する。
-検査内容は従来と同じで、モデルやROSは起動しない。
+モデルやROSは起動しない。検査は次の6項目。
+
+1. 単体テスト（`python3 -m unittest discover -s tests -v`）
+2. 回帰比較のテスト（job内のvenvに `pytest==9.1.0` を入れて `tests/pytest/test_compare_baselines.py` を実行する。手元での導入手順は[回帰比較](baseline-snapshots.md#出力と終了コード)を参照）
+3. catalogの検査（`python3 -m bench.catalog cases/catalog.json`）
+4. Pythonの構文（`bench/`・`scripts/`・`tests/`）
+5. `schemas/baseline-snapshot-v1.schema.json` がJSONとして読めること
+6. 差分の空白エラー（`git diff --check HEAD^ HEAD`）
 
 ## Runner
 
