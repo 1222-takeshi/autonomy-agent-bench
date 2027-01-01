@@ -32,7 +32,7 @@ HAS_BASELINE_COMPARE = (comparative.ROOT / "scripts/compare_baselines.py").is_fi
 
 
 def save(raw, data):
-    directory = raw / "ALG-001" / data["run_id"]
+    directory = raw / data["case_id"] / data["run_id"]
     directory.mkdir(parents=True)
     content = json.dumps(data).encode()
     (directory / "run.json").write_bytes(content)
@@ -46,15 +46,19 @@ class ComparativeReportGuardTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.raw = Path(temporary.name) / "raw"
 
-    def batch(self, *records):
+    def read_batch(self, *records):
         trials = []
         for data in records:
             manifest = save(self.raw, data)
-            trial = {"case_id": "ALG-001", "backend": "codex-work", "run_id": data["run_id"], "attempt": 1,
-                     "client": "codex", "requested_model": "m", "state": "planned",
-                     "manifest": f"raw/ALG-001/{data['run_id']}/run.json"}
+            trial = {"case_id": data["case_id"], "backend": data["agent"]["name"], "run_id": data["run_id"],
+                     "attempt": 1, "client": "codex", "requested_model": "m", "state": "planned",
+                     "manifest": f"raw/{data['case_id']}/{data['run_id']}/run.json"}
             comparative.read_result(manifest, trial, EXPECTED)
             trials.append(trial)
+        return trials
+
+    def batch(self, *records):
+        trials = self.read_batch(*records)
         row, = comparative.summarize(trials, report.load_runs(self.raw))
         text = comparative.markdown({"mode": "live", "catalog_sha256": HEX, "trials": trials, "summary": [row]})
         return trials, row, text
@@ -65,6 +69,22 @@ class ComparativeReportGuardTest(unittest.TestCase):
         self.assertIn("| ALG-001 | codex-work | 1 / 2 | 2 / 2 |\n", text)
         self.assertNotIn("mixed_conditions", row)
         self.assertNotIn("要確認", text)
+
+    def test_rows_do_not_share_records(self):
+        # 構成やケースが違う記録は、互いの条件にも印の件数にも入らない。
+        other_backend = record("r2", client_version="2", response_model="other")
+        other_backend["agent"]["name"] = "deepseek-local"
+        trials = self.read_batch(record("r1"), other_backend,
+                                 record("r3", response_model="third", case_id="ALG-002"))
+        summarize = report.summarize
+
+        def counted(runs):
+            return [{**row, "review_flagged": 0, "review_checked": row["runs"]} for row in summarize(runs)]
+
+        with mock.patch.object(report, "summarize", counted):
+            rows = comparative.summarize(trials, report.load_runs(self.raw))
+        self.assertEqual([(row["passed"], row["review_checked"]) for row in rows], [(1, 1)] * 3)
+        self.assertFalse([row for row in rows if "mixed_conditions" in row])
 
     def test_mixed_client_version_is_not_pooled(self):
         _, row, text = self.batch(record("r1"), record("r2", client_version="2"))

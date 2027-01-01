@@ -168,7 +168,7 @@ dry-run はカタログを検証し、`comparison.json` と `comparison.md` に8
 - Docker Engine 28 以降とローカルのイメージが必要です。ケース別の採点イメージを土台に [OpenCode](../cases/env/agent-opencode/Dockerfile) と [Codex](../cases/env/agent-codex/Dockerfile) のレシピを重ね、承認済みのローカル実行用 `codex-work` を `COPY --chmod=0755 codex-work /usr/local/bin/codex-work` で追加します。一時ディレクトリのビルドコンテキストにはこの入口と Dockerfile だけを置きます。入口は `codex-work --version` と `codex-work exec` を受け付け、`CODEX_HOME=/home/bench/.codex-work` とランナー指定の Responses プロバイダーを使う構成にします。ビルドした同じイメージIDを両構成で使用します。イメージとビルド時のレシピ・入口スクリプトはローカルに保管してください。
 - `key_file` はサービスが要求する場合だけ mode `0600` の専用ファイルを指定します。省略するとダミー値を使います。候補に渡すのはダミー値で、実認証値は中継だけが使います。中継コンテナは候補と同じ内部ネットワークにのみ属し、ホスト側の固定ポートには専用 Unix ソケット経由で接続します。採点器はネットワークなしで動きます。
 - 出力には新規ディレクトリを指定します。既存の出力を上書きせず、試行ごとに新しい ID を割り振ります。JSON と Markdown に予定数、判定済み数、試行別の結果・使用量を出力します。マニフェスト、採点記録、ログ、カタログのスナップショットは同じディレクトリに非公開で保存します。
-- 構成別の合格数は `bench.report` の判定に合わせます。`bench.report` が未完了にする記録は `incomplete` にして数えません。判定済みの試行が `bench.report` で複数の行に分かれる場合（クライアント版・実応答モデルなどの違い。未記録も別の値）は合計せず、`条件混在: 項目名` を出します。試行ごとの結果は試行別の表に残ります。JSON の `outcomes` は条件を分けない件数です。`bench.report` が `review_flags` を集計する版では「要確認 / 検査済み」の列を追加します。
+- 構成別の合格数は `bench.report` の判定に合わせます。`bench.report` が未完了にする記録は `incomplete` にして数えません。判定済みの試行が `bench.report` で複数の行に分かれる場合（クライアント版・実応答モデルなどの違い。未記録も別の値）は合計せず、`条件混在: 項目名` を出します。版比較がある版では、1 試行内で応答モデルが割れた場合も同じ扱いです。試行ごとの結果は試行別の表に残ります。JSON の `outcomes` は条件を分けない件数です。`bench.report` が `review_flags` を集計する版では「要確認 / 検査済み」の列を追加します。
 
 ```sh
 python3 scripts/run_comparative_bench.py --case ALG-001 --trials 2 \
